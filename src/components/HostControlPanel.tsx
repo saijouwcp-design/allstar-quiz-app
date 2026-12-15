@@ -1,0 +1,830 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Award,
+  CheckCircle2,
+  Database,
+  ExternalLink,
+  FastForward,
+  Film,
+  ListPlus,
+  Pause,
+  PauseCircle,
+  Play,
+  QrCode,
+  RotateCcw,
+  SkipBack,
+  Sparkles,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
+import {
+  advanceToNextPeriod,
+  closeThinkingToAnswerCheck,
+  loadQuestionToStage,
+  prepareNextQuestion,
+  resetQuizAll,
+  revealCorrectChoice,
+  sendVideoControl,
+  setRankingStatus,
+  setRevealedRank,
+  setWaitingState,
+  startThinkingTime,
+  updateEventSettings,
+} from '../lib/quizService'
+import { CHOICE_META, CHOICES, computeRankings } from '../lib/ranking'
+import { soundEngine } from '../lib/soundEngine'
+import {
+  clearRuntimeSupabaseConfig,
+  formatSupabaseError,
+  isRuntimeConfigUsed,
+  isSupabaseConfigured,
+  saveRuntimeSupabaseConfig,
+  testSupabaseConnection,
+} from '../lib/supabase'
+import type { Answer, Choice, GameState, Participant, Question, VideoAction } from '../types/quiz'
+import { QuestionManagerModal } from './QuestionManagerModal'
+
+interface HostControlPanelProps {
+  gameState: GameState
+  questions: Question[]
+  participants: Participant[]
+  answers: Answer[]
+  showQrOnWaiting: boolean
+  onToggleQrOnWaiting: () => void
+  muted: boolean
+  onToggleMuted: () => void
+  onDrumrollingRankChange?: (rank: number | null) => void
+  onLocalVideoControl?: (action: VideoAction) => void
+  onQuestionsChanged?: () => void
+  compact?: boolean
+}
+
+const DURATION_PRESETS = [5, 10, 15, 20, 30]
+
+export function HostControlPanel({
+  gameState,
+  questions,
+  participants,
+  answers,
+  showQrOnWaiting,
+  onToggleQrOnWaiting,
+  muted,
+  onToggleMuted,
+  onDrumrollingRankChange,
+  onLocalVideoControl,
+  onQuestionsChanged,
+  compact = false,
+}: HostControlPanelProps) {
+  const [durationSec, setDurationSec] = useState(gameState.thinking_duration_sec)
+  const [questionNumber, setQuestionNumber] = useState(gameState.current_question_number)
+  const [questionTitle, setQuestionTitle] = useState(gameState.question_title)
+  const [eventTitleInput, setEventTitleInput] = useState(gameState.event_title)
+  const [busy, setBusy] = useState(false)
+  const [drumrolling, setDrumrolling] = useState(false)
+  const [confirmResetStep, setConfirmResetStep] = useState<'none' | 'answers' | 'all'>('none')
+  const [statusError, setStatusError] = useState<string | null>(null)
+  const [infoMessage, setInfoMessage] = useState<string | null>(null)
+  const [managerOpen, setManagerOpen] = useState(false)
+
+  // Supabase 接続設定フォーム（未接続時のみ）
+  const [sbUrl, setSbUrl] = useState('')
+  const [sbAnonKey, setSbAnonKey] = useState('')
+  const [connectingSupabase, setConnectingSupabase] = useState(false)
+  const [supabaseConnectError, setSupabaseConnectError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setDurationSec(gameState.thinking_duration_sec)
+    setQuestionNumber(gameState.current_question_number)
+    setQuestionTitle(gameState.question_title)
+    setEventTitleInput(gameState.event_title)
+  }, [
+    gameState.current_question_number,
+    gameState.event_title,
+    gameState.question_title,
+    gameState.thinking_duration_sec,
+  ])
+
+  const currentAnswersCount = useMemo(
+    () => answers.filter((a) => a.question_id === gameState.question_id).length,
+    [answers, gameState.question_id],
+  )
+
+  const activeRankingCount = useMemo(() => {
+    if (gameState.status === 'overall_ranking') {
+      return Math.min(10, computeRankings(participants, answers).length)
+    }
+    return Math.min(
+      10,
+      computeRankings(participants, answers, gameState.current_period).length,
+    )
+  }, [answers, gameState.current_period, gameState.status, participants])
+
+  const runAction = async (fn: () => Promise<unknown>) => {
+    if (busy) return
+    soundEngine.unlock()
+    setBusy(true)
+    setStatusError(null)
+    try {
+      await fn()
+    } catch (err) {
+      setStatusError(formatSupabaseError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePrepareNext = () => {
+    void runAction(async () => {
+      const { gameState: next, loadedQuestion } = await prepareNextQuestion()
+      if (loadedQuestion) {
+        setInfoMessage(
+          `P${next.current_period}-Q${next.current_question_number} の登録問題を自動読込しました`,
+        )
+      } else {
+        setInfoMessage(
+          `P${next.current_period}-Q${next.current_question_number} に移動しました（登録問題なし・フリー出題）`,
+        )
+      }
+    })
+  }
+
+  const handleLoadSpecific = () => {
+    void runAction(async () => {
+      const { gameState: next, loadedQuestion } = await loadQuestionToStage({
+        period: gameState.current_period,
+        questionNumber,
+      })
+      if (loadedQuestion) {
+        setInfoMessage(
+          `P${next.current_period}-Q${next.current_question_number} を読み込みました`,
+        )
+      } else {
+        setInfoMessage(
+          `P${next.current_period}-Q${next.current_question_number} には登録問題がありません`,
+        )
+      }
+    })
+  }
+
+  const handleVideoRemote = (action: VideoAction) => {
+    soundEngine.unlock()
+    onLocalVideoControl?.(action)
+    void sendVideoControl(action)
+  }
+
+  const handleDrumrollRevealNext = async () => {
+    if (busy || drumrolling || activeRankingCount === 0) return
+    soundEngine.unlock()
+
+    const startRank = Math.min(10, activeRankingCount)
+    const nextRank =
+      gameState.revealed_rank > startRank ? startRank : gameState.revealed_rank - 1
+    if (nextRank < 1) return
+
+    setDrumrolling(true)
+    onDrumrollingRankChange?.(nextRank)
+    if (!muted) {
+      soundEngine.playDrumroll(0.85)
+    }
+
+    window.setTimeout(async () => {
+      try {
+        await setRevealedRank(nextRank)
+      } finally {
+        onDrumrollingRankChange?.(null)
+        setDrumrolling(false)
+      }
+    }, 850)
+  }
+
+  const handleConnectSupabase = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!sbUrl.trim() || !sbAnonKey.trim() || connectingSupabase) return
+    setConnectingSupabase(true)
+    setSupabaseConnectError(null)
+    try {
+      const check = await testSupabaseConnection(sbUrl, sbAnonKey)
+      if (!check.ok) {
+        setSupabaseConnectError(check.reason)
+        return
+      }
+      saveRuntimeSupabaseConfig(sbUrl, sbAnonKey)
+      window.location.reload()
+    } finally {
+      setConnectingSupabase(false)
+    }
+  }
+
+  const presetChoiceText = gameState.preset_correct_answer
+    ? {
+        A: gameState.choice_a,
+        B: gameState.choice_b,
+        C: gameState.choice_c,
+        D: gameState.choice_d,
+      }[gameState.preset_correct_answer]
+    : ''
+
+  return (
+    <>
+      <div className={`flex flex-col gap-3.5 text-white ${compact ? 'text-xs' : 'text-sm'}`}>
+        {/* Supabase 未接続時の接続パネル */}
+        {!isSupabaseConfigured && (
+          <form
+            onSubmit={(e) => void handleConnectSupabase(e)}
+            className="space-y-2 rounded-2xl border border-rose-500/60 bg-rose-950/60 p-3.5"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-black text-rose-200">
+              <Database className="h-4 w-4 text-rose-300" />
+              Supabase 未接続（現在 DEMO SYNC）
+            </div>
+            <p className="text-[11px] leading-relaxed text-rose-100/80">
+              事前に Supabase の SQL Editor で `supabase/schema.sql` を実行し、Project URL と Anon Key を入力してください。
+            </p>
+            <input
+              type="url"
+              required
+              placeholder="https://xxxx.supabase.co"
+              value={sbUrl}
+              onChange={(e) => setSbUrl(e.target.value)}
+              className="w-full rounded-lg border border-rose-400/40 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Anon public key (eyJ...)"
+              value={sbAnonKey}
+              onChange={(e) => setSbAnonKey(e.target.value)}
+              className="w-full rounded-lg border border-rose-400/40 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
+            />
+            {supabaseConnectError && (
+              <div className="rounded-lg border border-amber-400/50 bg-black/50 p-2 text-[11px] leading-relaxed font-bold text-amber-200">
+                {supabaseConnectError}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={connectingSupabase}
+              className="w-full cursor-pointer rounded-lg bg-amber-400 py-1.5 text-xs font-black text-slate-950 hover:brightness-110 disabled:opacity-60"
+            >
+              {connectingSupabase ? '接続テスト中...' : '接続テストして Supabase に切り替え'}
+            </button>
+          </form>
+        )}
+
+        {/* ステータス＆問題リスト管理ボタン */}
+        <div className="rounded-2xl border border-amber-400/30 bg-slate-900/90 p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold tracking-wider text-amber-300">
+                運営コントロール
+              </p>
+              <p className="mt-0.5 text-xs font-black text-white">
+                第{gameState.current_period}ピリオド / 第{gameState.current_question_number}問
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleMuted}
+                className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                  muted
+                    ? 'border-slate-700 bg-slate-800 text-slate-400'
+                    : 'border-cyan-400/50 bg-cyan-500/15 text-cyan-300'
+                }`}
+              >
+                {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                {muted ? '消音' : '効果音'}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleQrOnWaiting}
+                title="待機画面のQRコード表示切替"
+                className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                  showQrOnWaiting
+                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                    : 'border-slate-700 bg-slate-800 text-slate-400'
+                }`}
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                QR
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setManagerOpen(true)}
+            className="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-gradient-to-r from-amber-500/20 to-yellow-500/15 py-2.5 text-xs font-black text-amber-200 transition hover:border-amber-300 hover:bg-amber-500/30"
+          >
+            <ListPlus className="h-4 w-4 text-amber-300" />
+            問題リスト管理（登録済み {questions.length}問）
+          </button>
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <a
+              href="/screen"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:border-cyan-400/50"
+            >
+              <ExternalLink className="h-3 w-3" />
+              投影専用タブ
+            </a>
+            <a
+              href="/admin"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:border-amber-400/50"
+            >
+              <ExternalLink className="h-3 w-3" />
+              操作専用タブ
+            </a>
+            <a
+              href="/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:border-slate-500"
+            >
+              <ExternalLink className="h-3 w-3" />
+              参加者画面
+            </a>
+          </div>
+        </div>
+
+        {statusError && (
+          <div className="rounded-xl border border-rose-500/50 bg-rose-950/70 px-3 py-2 text-xs font-bold text-rose-200">
+            {statusError}
+          </div>
+        )}
+        {infoMessage && (
+          <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/60 px-3 py-2 text-[11px] font-bold text-cyan-200">
+            {infoMessage}
+          </div>
+        )}
+
+        {/* 1. 待機画面・次の問題準備 */}
+        <div className="rounded-2xl border border-slate-700/90 bg-slate-900/85 p-3.5">
+          <p className="mb-2 text-[11px] font-black tracking-wider text-slate-400">
+            1. 待機画面・問題自動読込
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction(() => setWaitingState())}
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-black transition ${
+                gameState.status === 'waiting'
+                  ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                  : 'border-slate-700 bg-slate-800 text-white hover:border-cyan-400/50'
+              }`}
+            >
+              <PauseCircle className="h-4 w-4" />
+              待機中へ
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handlePrepareNext}
+              className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-amber-400/60 bg-amber-500/20 py-2.5 text-xs font-black text-amber-200 transition hover:bg-amber-500/30"
+            >
+              次の問題準備 (+1)
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runAction(() => setWaitingState({ clearLoadedQuestion: true }))}
+            className="mt-2 w-full cursor-pointer rounded-lg border border-slate-800 bg-slate-950/80 py-1.5 text-[11px] font-bold text-slate-400 hover:border-slate-600 hover:text-slate-200"
+          >
+            QR・参加者名札のスタンバイ表示に戻す
+          </button>
+        </div>
+
+        {/* 動画リモート操作パネル（動画問題読込中のみ表示） */}
+        {gameState.media_type === 'video' && gameState.media_url && (
+          <div className="rounded-2xl border border-rose-400/50 bg-rose-950/35 p-3.5">
+            <div className="mb-2 flex items-center gap-1.5 text-[11px] font-black tracking-wider text-rose-200">
+              <Film className="h-4 w-4 text-rose-300" />
+              動画リモート操作（プロジェクター音声付き）
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => handleVideoRemote('play')}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-emerald-500 py-2 text-xs font-black text-slate-950 hover:brightness-110"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                再生
+              </button>
+              <button
+                type="button"
+                onClick={() => handleVideoRemote('pause')}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-600 bg-slate-800 py-2 text-xs font-black text-white hover:bg-slate-700"
+              >
+                <Pause className="h-3.5 w-3.5" />
+                一時停止
+              </button>
+              <button
+                type="button"
+                onClick={() => handleVideoRemote('restart')}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-cyan-400/50 bg-cyan-500/20 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-500/30"
+              >
+                <SkipBack className="h-3.5 w-3.5" />
+                最初から
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 2. シンキングタイム */}
+        <div className="rounded-2xl border border-cyan-400/40 bg-slate-900/90 p-3.5">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-[11px] font-black tracking-wider text-cyan-300">
+              2. シンキングタイム（出題開始）
+            </p>
+            <span className="font-mono-num text-xs font-black text-amber-300">
+              回答: {currentAnswersCount}/{participants.length}人
+            </span>
+          </div>
+
+          <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+            {DURATION_PRESETS.map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => setDurationSec(sec)}
+                className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono-num text-xs font-bold transition ${
+                  durationSec === sec
+                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {sec}秒
+              </button>
+            ))}
+            <input
+              type="number"
+              min={3}
+              max={120}
+              value={durationSec}
+              onChange={(e) => setDurationSec(Math.max(3, Math.min(120, Number(e.target.value) || 10)))}
+              aria-label="制限時間（秒）"
+              className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-center font-mono-num text-xs font-bold text-white outline-none focus:border-cyan-400"
+            />
+          </div>
+
+          <div className="mb-2.5 grid grid-cols-5 gap-2">
+            <div className="col-span-2">
+              <label className="mb-0.5 block text-[10px] text-slate-400">問題番号</label>
+              <div className="flex gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  value={questionNumber}
+                  onChange={(e) => setQuestionNumber(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-center font-mono-num text-xs font-bold text-white outline-none focus:border-cyan-400"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleLoadSpecific}
+                  className="shrink-0 cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-2 text-[11px] font-bold text-cyan-300 hover:border-cyan-400"
+                >
+                  読込
+                </button>
+              </div>
+            </div>
+            <div className="col-span-3">
+              <label className="mb-0.5 block text-[10px] text-slate-400">
+                問題文（任意・上書き可）
+              </label>
+              <input
+                type="text"
+                placeholder="例：代表の好きな食べ物は？"
+                value={questionTitle}
+                onChange={(e) => setQuestionTitle(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void runAction(() =>
+                startThinkingTime({
+                  durationSec,
+                  questionNumber,
+                  questionTitle,
+                }),
+              )
+            }
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-600 py-3 text-sm font-black text-slate-950 shadow-[0_0_24px_rgba(0,229,255,0.4)] transition hover:brightness-110 active:scale-[0.98]"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            シンキングタイム開始！（{durationSec}秒）
+          </button>
+        </div>
+
+        {/* 3. アンサーチェック・正解発表 */}
+        <div className="rounded-2xl border border-amber-400/40 bg-slate-900/90 p-3.5">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="text-[11px] font-black tracking-wider text-amber-300">
+              3. アンサーチェック・正解発表
+            </p>
+            {gameState.preset_correct_answer ? (
+              <span className="rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-black text-emerald-200">
+                事前設定の正解：{gameState.preset_correct_answer}
+              </span>
+            ) : (
+              <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-400">
+                正解：未設定（当日決定）
+              </span>
+            )}
+          </div>
+
+          {gameState.preset_correct_answer && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const target = gameState.preset_correct_answer!
+                void runAction(async () => {
+                  if (gameState.status !== 'answer_check') {
+                    await closeThinkingToAnswerCheck()
+                  }
+                  await revealCorrectChoice(gameState.question_id, target)
+                })
+              }}
+              className="mb-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.45)] transition hover:brightness-110"
+            >
+              <Sparkles className="h-4 w-4" />
+              {gameState.status !== 'answer_check'
+                ? `締切 ＆ 正解「${gameState.preset_correct_answer}${
+                    presetChoiceText ? `：${presetChoiceText}` : ''
+                  }」を発表！`
+                : `事前設定の正解「${gameState.preset_correct_answer}」を発表！`}
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runAction(() => closeThinkingToAnswerCheck())}
+            className={`mb-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border py-2 text-xs font-black transition ${
+              gameState.status === 'answer_check'
+                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                : 'border-rose-500/70 bg-rose-600/80 text-white hover:bg-rose-500'
+            }`}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            締切 → アンサーチェック表示（分布のみ）
+          </button>
+
+          <p className="mb-1.5 text-[11px] font-bold text-slate-300">
+            当日選択・手動で正解を発表（枠が光ります）：
+          </p>
+          <div className="grid grid-cols-4 gap-2">
+            {CHOICES.map((c: Choice) => {
+              const isSelected = gameState.correct_choice === c
+              const isPreset = gameState.preset_correct_answer === c
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void runAction(async () => {
+                      if (gameState.status !== 'answer_check') {
+                        await closeThinkingToAnswerCheck()
+                      }
+                      await revealCorrectChoice(gameState.question_id, c)
+                    })
+                  }
+                  className={`font-display relative cursor-pointer rounded-xl border-2 bg-gradient-to-br ${CHOICE_META[c].bgGradient} py-2.5 text-xl font-black text-white transition active:scale-95 ${
+                    isSelected
+                      ? 'border-amber-200 ring-2 ring-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.8)]'
+                      : isPreset
+                        ? 'border-emerald-300 ring-1 ring-emerald-300/70'
+                        : 'border-white/20 opacity-85 hover:opacity-100'
+                  }`}
+                >
+                  {c}
+                  {isPreset && (
+                    <span className="absolute -top-1.5 -right-1.5 rounded-full bg-emerald-400 px-1.5 text-[9px] font-black text-slate-950">
+                      予定
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* 4 & 5. ランキング発表 */}
+        <div className="rounded-2xl border border-amber-400/40 bg-slate-900/90 p-3.5">
+          <p className="mb-2 text-[11px] font-black tracking-wider text-amber-300">
+            4 & 5. ランキング発表（ドラムロール対応）
+          </p>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction(() => setRankingStatus('period_ranking', 11))}
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-black transition ${
+                gameState.status === 'period_ranking'
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                  : 'border-slate-700 bg-slate-800 text-white hover:border-amber-400/50'
+              }`}
+            >
+              <Trophy className="h-4 w-4 text-amber-300" />
+              ピリオドTOP10
+            </button>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runAction(() => setRankingStatus('overall_ranking', 11))}
+              className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-black transition ${
+                gameState.status === 'overall_ranking'
+                  ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
+                  : 'border-slate-700 bg-slate-800 text-white hover:border-cyan-400/50'
+              }`}
+            >
+              <Award className="h-4 w-4 text-cyan-300" />
+              総合TOP10
+            </button>
+          </div>
+
+          {(gameState.status === 'period_ranking' || gameState.status === 'overall_ranking') && (
+            <div className="mt-3 space-y-2 rounded-xl border border-slate-700/80 bg-slate-950/70 p-2.5">
+              <button
+                type="button"
+                disabled={busy || drumrolling || gameState.revealed_rank <= 1 || activeRankingCount === 0}
+                onClick={() => void handleDrumrollRevealNext()}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.45)] transition disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Sparkles className="h-4 w-4" />
+                {drumrolling
+                  ? '🥁 ドラムロール中...'
+                  : gameState.revealed_rank <= 1
+                    ? '1位まで発表完了！'
+                    : `🥁 次の順位を発表（現在 ${
+                        gameState.revealed_rank > Math.min(10, activeRankingCount)
+                          ? '未発表'
+                          : `${gameState.revealed_rank}位まで公開中`
+                      }）`}
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busy || drumrolling}
+                  onClick={() => void runAction(() => setRevealedRank(1))}
+                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 py-1.5 text-[11px] font-bold text-slate-200 hover:border-amber-400/50"
+                >
+                  全順位一括表示
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || drumrolling}
+                  onClick={() => void runAction(() => setRevealedRank(11))}
+                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 py-1.5 text-[11px] font-bold text-slate-400 hover:border-slate-500"
+                >
+                  すべて隠す
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 6. 次のピリオドへ */}
+        <div className="rounded-2xl border border-emerald-500/40 bg-slate-900/90 p-3.5">
+          <p className="mb-2 text-[11px] font-black tracking-wider text-emerald-300">
+            6. ピリオド切替
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void runAction(async () => {
+                await advanceToNextPeriod()
+                setInfoMessage(
+                  `第${gameState.current_period + 1}ピリオドへ進みました（Q1自動確認済み）`,
+                )
+              })
+            }
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-400/60 bg-emerald-600/80 py-2.5 text-xs font-black text-white transition hover:bg-emerald-500"
+          >
+            <FastForward className="h-4 w-4" />
+            第{gameState.current_period + 1}ピリオドへ（ピリオド成績リセット）
+          </button>
+          <p className="mt-1.5 text-[10px] text-slate-400">
+            ※ ピリオド成績を0に戻し、総合ランキングには加算したまま次ピリオドQ1を読み込みます
+          </p>
+        </div>
+
+        {/* イベント設定＆リハーサル後リセット */}
+        <div className="rounded-2xl border border-slate-800 bg-slate-950/75 p-3.5">
+          <p className="mb-2 text-[11px] font-bold text-slate-400">イベント設定・リセット</p>
+          <div className="mb-3 flex gap-1.5">
+            <input
+              type="text"
+              value={eventTitleInput}
+              onChange={(e) => setEventTitleInput(e.target.value)}
+              className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-400"
+              placeholder="イベントタイトル"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void runAction(() => updateEventSettings({ event_title: eventTitleInput }))
+              }
+              className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-amber-300 hover:border-amber-400/50"
+            >
+              更新
+            </button>
+          </div>
+
+          {confirmResetStep === 'none' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetStep('answers')}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-900 py-1.5 text-[11px] font-bold text-slate-300 hover:border-rose-400/50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                回答のみリセット
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetStep('all')}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/50 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-900/60"
+              >
+                <RotateCcw className="h-3 w-3" />
+                完全リセット
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2 rounded-xl border border-rose-500/60 bg-rose-950/70 p-2.5">
+              <p className="text-[11px] font-bold text-rose-200">
+                {confirmResetStep === 'all'
+                  ? '参加者と回答データを全て削除しますか？（問題リストは保持）'
+                  : '全回答データを削除し第1ピリオドへ戻しますか？（問題リストは保持）'}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    const clearAll = confirmResetStep === 'all'
+                    setConfirmResetStep('none')
+                    void runAction(() => resetQuizAll(clearAll))
+                  }}
+                  className="cursor-pointer rounded-lg bg-rose-600 py-1.5 text-xs font-black text-white"
+                >
+                  実行する
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetStep('none')}
+                  className="cursor-pointer rounded-lg bg-slate-800 py-1.5 text-xs font-bold text-slate-300"
+                >
+                  キャンセル
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isRuntimeConfigUsed && (
+            <button
+              type="button"
+              onClick={() => {
+                clearRuntimeSupabaseConfig()
+                window.location.reload()
+              }}
+              className="mt-2.5 w-full cursor-pointer rounded-lg border border-slate-800 py-1 text-[10px] font-bold text-slate-500 hover:text-slate-300"
+            >
+              ブラウザ保存のSupabase接続情報をクリア
+            </button>
+          )}
+        </div>
+      </div>
+
+      <QuestionManagerModal
+        open={managerOpen}
+        onClose={() => setManagerOpen(false)}
+        questions={questions}
+        currentPeriod={gameState.current_period}
+        onQuestionsChanged={onQuestionsChanged}
+        onQuestionLoaded={() =>
+          setInfoMessage('選択した問題をステージに読み込みました')
+        }
+      />
+    </>
+  )
+}
