@@ -132,6 +132,7 @@ export function HostPage() {
             onDrumrollingRankChange={setDrumrollingRank}
             onLocalVideoControl={handleVideoAction}
             onQuestionsChanged={() => void reload()}
+            onResetCompleted={() => void reload()}
             compact
           />
         </aside>

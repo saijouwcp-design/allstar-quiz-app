@@ -711,32 +711,32 @@ export async function startThinkingTime(options: {
   const current = await fetchGameState()
   const questionId = crypto.randomUUID()
   const nowIso = new Date().toISOString()
+  const safeNum = Math.max(1, Math.round(options.questionNumber))
 
-  // 問題番号が変わっていれば、該当番号の事前登録問題も確認
-  let preset: Question | null = null
-  if (options.questionNumber !== current.current_question_number) {
-    preset = await fetchQuestionByPeriodAndNumber(
-      current.current_period,
-      options.questionNumber,
-    )
-  }
+  // 問題リスト（questionsテーブル）から該当ピリオド・問題番号を常に確認して反映する
+  const preset = await fetchQuestionByPeriodAndNumber(
+    current.current_period,
+    safeNum,
+  )
+  const numberChanged = safeNum !== current.current_question_number
 
   return patchGameState(
     {
       status: 'thinking',
       question_id: questionId,
-      current_question_number: Math.max(1, options.questionNumber),
-      question_title:
-        options.questionTitle.trim() || preset?.title || '',
-      choice_a: preset ? preset.choice_a : current.choice_a,
-      choice_b: preset ? preset.choice_b : current.choice_b,
-      choice_c: preset ? preset.choice_c : current.choice_c,
-      choice_d: preset ? preset.choice_d : current.choice_d,
+      current_question_number: safeNum,
+      question_title: options.questionTitle.trim() || preset?.title || '',
+      choice_a: preset ? preset.choice_a : numberChanged ? '' : current.choice_a,
+      choice_b: preset ? preset.choice_b : numberChanged ? '' : current.choice_b,
+      choice_c: preset ? preset.choice_c : numberChanged ? '' : current.choice_c,
+      choice_d: preset ? preset.choice_d : numberChanged ? '' : current.choice_d,
       preset_correct_answer: preset
         ? preset.correct_answer
-        : current.preset_correct_answer,
-      media_url: preset ? preset.media_url : current.media_url,
-      media_type: preset ? preset.media_type : current.media_type,
+        : numberChanged
+          ? null
+          : current.preset_correct_answer,
+      media_url: preset ? preset.media_url : numberChanged ? null : current.media_url,
+      media_type: preset ? preset.media_type : numberChanged ? 'none' : current.media_type,
       thinking_duration_sec: Math.max(3, Math.min(120, options.durationSec)),
       thinking_started_at: nowIso,
       correct_choice: null,
@@ -837,10 +837,67 @@ export async function advanceToNextPeriod(): Promise<GameState> {
 
 export async function resetQuizAll(clearParticipants: boolean): Promise<GameState> {
   if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.rpc('reset_quiz_data', {
+    const { error: rpcError } = await supabase.rpc('reset_quiz_data', {
       p_clear_participants: clearParticipants,
     })
-    if (error) throw error
+
+    if (rpcError) {
+      // RPC が未作成・pg_safeupdate 等で失敗した場合は直接 DELETE + UPDATE を試みる
+      const { error: ansDelErr } = await supabase
+        .from('answers')
+        .delete()
+        .not('id', 'is', null)
+      if (ansDelErr) throw ansDelErr
+
+      if (clearParticipants) {
+        const { error: partDelErr } = await supabase
+          .from('participants')
+          .delete()
+          .not('id', 'is', null)
+        if (partDelErr) throw partDelErr
+      }
+
+      const { error: gsUpdErr } = await supabase
+        .from('game_state')
+        .update({
+          status: 'waiting',
+          current_period: 1,
+          current_question_number: 1,
+          question_id: crypto.randomUUID(),
+          question_title: '',
+          choice_a: '',
+          choice_b: '',
+          choice_c: '',
+          choice_d: '',
+          preset_correct_answer: null,
+          media_url: null,
+          media_type: 'none',
+          thinking_started_at: null,
+          correct_choice: null,
+          revealed_rank: 11,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1)
+      if (gsUpdErr) throw gsUpdErr
+    }
+
+    if (clearParticipants) {
+      const { count } = await supabase
+        .from('participants')
+        .select('*', { count: 'exact', head: true })
+      if ((count ?? 0) > 0) {
+        await supabase.from('participants').delete().not('id', 'is', null)
+        const { count: afterCount } = await supabase
+          .from('participants')
+          .select('*', { count: 'exact', head: true })
+        if ((afterCount ?? 0) > 0) {
+          throw new Error(
+            '参加者の削除が RLS により拒否されました。Supabase の SQL Editor で participants の DELETE ポリシーを追加してください。',
+          )
+        }
+      }
+    }
+
     const fresh = await fetchGameState()
     await broadcastSupabaseSignal({
       type: 'data_reset',

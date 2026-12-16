@@ -40,9 +40,9 @@ language plpgsql
 security definer
 as $$
 begin
-  delete from public.answers;
+  delete from public.answers where id is not null;
   if p_clear_participants then
-    delete from public.participants;
+    delete from public.participants where id is not null;
   end if;
 
   update public.game_state
@@ -109,6 +109,10 @@ drop policy if exists "Allow public update participants" on public.participants;
 create policy "Allow public update participants"
   on public.participants for update to anon, authenticated using (true) with check (true);
 
+drop policy if exists "Allow public delete participants" on public.participants;
+create policy "Allow public delete participants"
+  on public.participants for delete to anon, authenticated using (true);
+
 drop policy if exists "Allow public read answers" on public.answers;
 create policy "Allow public read answers"
   on public.answers for select to anon, authenticated using (true);
@@ -120,6 +124,10 @@ create policy "Allow public insert answers"
 drop policy if exists "Allow public update answers" on public.answers;
 create policy "Allow public update answers"
   on public.answers for update to anon, authenticated using (true) with check (true);
+
+drop policy if exists "Allow public delete answers" on public.answers;
+create policy "Allow public delete answers"
+  on public.answers for delete to anon, authenticated using (true);
 
 do $$
 begin

@@ -57,6 +57,7 @@ interface HostControlPanelProps {
   onDrumrollingRankChange?: (rank: number | null) => void
   onLocalVideoControl?: (action: VideoAction) => void
   onQuestionsChanged?: () => void
+  onResetCompleted?: () => void
   compact?: boolean
 }
 
@@ -74,6 +75,7 @@ export function HostControlPanel({
   onDrumrollingRankChange,
   onLocalVideoControl,
   onQuestionsChanged,
+  onResetCompleted,
   compact = false,
 }: HostControlPanelProps) {
   const [durationSec, setDurationSec] = useState(gameState.thinking_duration_sec)
@@ -104,6 +106,16 @@ export function HostControlPanel({
     gameState.question_title,
     gameState.thinking_duration_sec,
   ])
+
+  const matchedPresetQuestion = useMemo(
+    () =>
+      questions.find(
+        (q) =>
+          q.period === gameState.current_period &&
+          q.question_number === questionNumber,
+      ) ?? null,
+    [gameState.current_period, questionNumber, questions],
+  )
 
   const currentAnswersCount = useMemo(
     () => answers.filter((a) => a.question_id === gameState.question_id).length,
@@ -147,6 +159,19 @@ export function HostControlPanel({
         )
       }
     })
+  }
+
+  const handleQuestionNumberChange = (nextNum: number) => {
+    const safe = Math.max(1, nextNum)
+    setQuestionNumber(safe)
+    const nextPreset = questions.find(
+      (q) => q.period === gameState.current_period && q.question_number === safe,
+    )
+    if (nextPreset) {
+      setQuestionTitle(nextPreset.title)
+    } else if (questionTitle === gameState.question_title) {
+      setQuestionTitle('')
+    }
   }
 
   const handleLoadSpecific = () => {
@@ -482,7 +507,7 @@ export function HostControlPanel({
                   type="number"
                   min={1}
                   value={questionNumber}
-                  onChange={(e) => setQuestionNumber(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => handleQuestionNumberChange(Number(e.target.value) || 1)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-center font-mono-num text-xs font-bold text-white outline-none focus:border-cyan-400"
                 />
                 <button
@@ -501,12 +526,28 @@ export function HostControlPanel({
               </label>
               <input
                 type="text"
-                placeholder="例：代表の好きな食べ物は？"
+                placeholder={
+                  matchedPresetQuestion?.title
+                    ? `登録済み: ${matchedPresetQuestion.title}`
+                    : '例：代表の好きな食べ物は？'
+                }
                 value={questionTitle}
                 onChange={(e) => setQuestionTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
               />
             </div>
+          </div>
+
+          <div
+            className={`mb-2.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold ${
+              matchedPresetQuestion
+                ? 'border-emerald-400/40 bg-emerald-950/50 text-emerald-200'
+                : 'border-slate-800 bg-slate-950/70 text-slate-400'
+            }`}
+          >
+            {matchedPresetQuestion
+              ? `📋 P${gameState.current_period}-Q${questionNumber} 登録済み問題を使用：「${matchedPresetQuestion.title}」`
+              : `P${gameState.current_period}-Q${questionNumber} は問題リスト未登録（自由出題）`}
           </div>
 
           <button
@@ -730,6 +771,11 @@ export function HostControlPanel({
         {/* イベント設定＆リハーサル後リセット */}
         <div className="rounded-2xl border border-slate-800 bg-slate-950/75 p-3.5">
           <p className="mb-2 text-[11px] font-bold text-slate-400">イベント設定・リセット</p>
+          {statusError && (
+            <div className="mb-2.5 rounded-lg border border-rose-500/60 bg-rose-950/80 px-2.5 py-2 text-[11px] font-bold text-rose-200">
+              {statusError}
+            </div>
+          )}
           <div className="mb-3 flex gap-1.5">
             <input
               type="text"
@@ -783,7 +829,15 @@ export function HostControlPanel({
                   onClick={() => {
                     const clearAll = confirmResetStep === 'all'
                     setConfirmResetStep('none')
-                    void runAction(() => resetQuizAll(clearAll))
+                    void runAction(async () => {
+                      await resetQuizAll(clearAll)
+                      onResetCompleted?.()
+                      setInfoMessage(
+                        clearAll
+                          ? '参加者と回答データを完全リセットしました'
+                          : '全回答データをリセットしました',
+                      )
+                    })
                   }}
                   className="cursor-pointer rounded-lg bg-rose-600 py-1.5 text-xs font-black text-white"
                 >

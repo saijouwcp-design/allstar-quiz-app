@@ -94,6 +94,7 @@ export function AdminPage() {
             muted={muted}
             onToggleMuted={() => setMuted((v) => !v)}
             onQuestionsChanged={() => void reload()}
+            onResetCompleted={() => void reload()}
           />
         </div>
 
