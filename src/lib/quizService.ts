@@ -665,36 +665,117 @@ export async function setWaitingState(options?: {
   )
 }
 
+/** 指定ピリオド・問題番号の事前登録問題を取得し、game_state 更新用パッチを組み立てる共通ヘルパー */
+async function resolveQuestionStagePatch(params: {
+  period: number
+  questionNumber: number
+  manualTitle?: string
+  fallbackPreset?: Question | null
+}): Promise<{
+  patch: Pick<
+    GameState,
+    | 'current_period'
+    | 'current_question_number'
+    | 'question_id'
+    | 'question_title'
+    | 'choice_a'
+    | 'choice_b'
+    | 'choice_c'
+    | 'choice_d'
+    | 'preset_correct_answer'
+    | 'media_url'
+    | 'media_type'
+  >
+  loadedQuestion: Question | null
+  lookupFailed: boolean
+}> {
+  const current = await fetchGameState()
+  const safePeriod = Math.max(1, Math.round(Number(params.period) || 1))
+  const safeNum = Math.max(1, Math.round(Number(params.questionNumber) || 1))
+
+  let preset: Question | null = null
+  let lookupFailed = false
+  try {
+    preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum)
+  } catch (err) {
+    lookupFailed = true
+    console.warn(
+      `[Quiz] P${safePeriod}-Q${safeNum} の事前登録問題取得に失敗したためフォールバックします:`,
+      err,
+    )
+    if (
+      params.fallbackPreset &&
+      Number(params.fallbackPreset.period) === safePeriod &&
+      Number(params.fallbackPreset.question_number) === safeNum
+    ) {
+      preset = params.fallbackPreset
+    }
+  }
+
+  if (!preset && !lookupFailed && params.fallbackPreset) {
+    const fb = params.fallbackPreset
+    if (Number(fb.period) === safePeriod && Number(fb.question_number) === safeNum) {
+      preset = fb
+    }
+  }
+
+  const numberChanged =
+    safeNum !== Number(current.current_question_number) ||
+    safePeriod !== Number(current.current_period)
+  const manualTitle = (params.manualTitle ?? '').trim()
+
+  const patch = preset
+    ? {
+        current_period: safePeriod,
+        current_question_number: safeNum,
+        question_id: crypto.randomUUID(),
+        question_title: manualTitle || preset.title || '',
+        choice_a: preset.choice_a ?? '',
+        choice_b: preset.choice_b ?? '',
+        choice_c: preset.choice_c ?? '',
+        choice_d: preset.choice_d ?? '',
+        preset_correct_answer: preset.correct_answer ?? null,
+        media_url: preset.media_url ?? null,
+        media_type: preset.media_type ?? ('none' as const),
+      }
+    : {
+        current_period: safePeriod,
+        current_question_number: safeNum,
+        question_id: crypto.randomUUID(),
+        question_title: manualTitle || (numberChanged ? '' : current.question_title),
+        choice_a: numberChanged ? '' : current.choice_a,
+        choice_b: numberChanged ? '' : current.choice_b,
+        choice_c: numberChanged ? '' : current.choice_c,
+        choice_d: numberChanged ? '' : current.choice_d,
+        preset_correct_answer: numberChanged ? null : current.preset_correct_answer,
+        media_url: numberChanged ? null : current.media_url,
+        media_type: numberChanged ? ('none' as const) : current.media_type,
+      }
+
+  return { patch, loadedQuestion: preset, lookupFailed }
+}
+
 /** 指定ピリオド・問題番号の登録済み問題を game_state に読み込んで待機状態にする */
 export async function loadQuestionToStage(params: {
   period: number
   questionNumber: number
 }): Promise<{ gameState: GameState; loadedQuestion: Question | null }> {
-  const safePeriod = Math.max(1, Math.round(Number(params.period) || 1))
-  const safeNum = Math.max(1, Math.round(Number(params.questionNumber) || 1))
-  const preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum)
+  const { patch, loadedQuestion } = await resolveQuestionStagePatch({
+    period: params.period,
+    questionNumber: params.questionNumber,
+  })
 
   const nextState = await patchGameState(
     {
+      ...patch,
       status: 'waiting',
-      current_period: safePeriod,
-      current_question_number: safeNum,
-      question_id: crypto.randomUUID(),
-      question_title: preset?.title ?? '',
-      choice_a: preset?.choice_a ?? '',
-      choice_b: preset?.choice_b ?? '',
-      choice_c: preset?.choice_c ?? '',
-      choice_d: preset?.choice_d ?? '',
-      preset_correct_answer: preset?.correct_answer ?? null,
-      media_url: preset?.media_url ?? null,
-      media_type: preset?.media_type ?? 'none',
       thinking_started_at: null,
       correct_choice: null,
       revealed_rank: 11,
     },
     'state_update',
   )
-  return { gameState: nextState, loadedQuestion: preset }
+  return { gameState: nextState, loadedQuestion }
 }
 
 /** 次の問題準備 (+1) ＆ DB登録問題自動読込 */
@@ -721,59 +802,25 @@ export async function startThinkingTime(options: {
   lookupFailed: boolean
 }> {
   const current = await fetchGameState()
-  const questionId = crypto.randomUUID()
   const nowIso = new Date().toISOString()
-  const safePeriod = Math.max(
-    1,
-    Math.round(Number(options.period ?? current.current_period) || 1),
-  )
-  const safeNum = Math.max(1, Math.round(Number(options.questionNumber) || 1))
+  const targetPeriod = Number(options.period ?? current.current_period) || 1
 
-  // 問題リスト（questionsテーブル）から該当ピリオド・問題番号を常に自動取得して反映する
-  let preset: Question | null = null
-  let lookupFailed = false
-  try {
-    preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum)
-  } catch (err) {
-    lookupFailed = true
-    console.warn(
-      `[Quiz] P${safePeriod}-Q${safeNum} の事前登録問題取得に失敗したためフォールバックします:`,
-      err,
-    )
-    preset = options.fallbackPreset ?? null
-  }
-
-  if (!preset && !lookupFailed && options.fallbackPreset) {
-    const fb = options.fallbackPreset
-    if (Number(fb.period) === safePeriod && Number(fb.question_number) === safeNum) {
-      preset = fb
-    }
-  }
-
-  const numberChanged =
-    safeNum !== Number(current.current_question_number) ||
-    safePeriod !== Number(current.current_period)
-  const manualTitle = options.questionTitle.trim()
+  // 「読込」ボタンと同一の共通ロジックで事前登録問題を解決し、タイマー開始状態へ更新する
+  const { patch, loadedQuestion, lookupFailed } = await resolveQuestionStagePatch({
+    period: targetPeriod,
+    questionNumber: options.questionNumber,
+    manualTitle: options.questionTitle,
+    fallbackPreset: options.fallbackPreset,
+  })
 
   const nextState = await patchGameState(
     {
+      ...patch,
       status: 'thinking',
-      question_id: questionId,
-      current_period: safePeriod,
-      current_question_number: safeNum,
-      question_title: manualTitle || preset?.title || '',
-      choice_a: preset ? preset.choice_a : numberChanged ? '' : current.choice_a,
-      choice_b: preset ? preset.choice_b : numberChanged ? '' : current.choice_b,
-      choice_c: preset ? preset.choice_c : numberChanged ? '' : current.choice_c,
-      choice_d: preset ? preset.choice_d : numberChanged ? '' : current.choice_d,
-      preset_correct_answer: preset
-        ? preset.correct_answer
-        : numberChanged
-          ? null
-          : current.preset_correct_answer,
-      media_url: preset ? preset.media_url : numberChanged ? null : current.media_url,
-      media_type: preset ? preset.media_type : numberChanged ? 'none' : current.media_type,
-      thinking_duration_sec: Math.max(3, Math.min(120, Math.round(Number(options.durationSec) || 10))),
+      thinking_duration_sec: Math.max(
+        3,
+        Math.min(120, Math.round(Number(options.durationSec) || 10)),
+      ),
       thinking_started_at: nowIso,
       correct_choice: null,
       revealed_rank: 11,
@@ -781,7 +828,7 @@ export async function startThinkingTime(options: {
     'question_start',
   )
 
-  return { gameState: nextState, loadedQuestion: preset, lookupFailed }
+  return { gameState: nextState, loadedQuestion, lookupFailed }
 }
 
 export async function closeThinkingToAnswerCheck(): Promise<GameState> {
