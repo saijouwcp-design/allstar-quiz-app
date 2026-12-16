@@ -11,7 +11,9 @@ alter table public.game_state
   add column if not exists choice_d text not null default '',
   add column if not exists preset_correct_answer text check (preset_correct_answer in ('A', 'B', 'C', 'D')),
   add column if not exists media_url text,
-  add column if not exists media_type text not null default 'none' check (media_type in ('none', 'image', 'video'));
+  add column if not exists media_type text not null default 'none' check (media_type in ('none', 'image', 'video')),
+  add column if not exists reveal_media_url text,
+  add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
 
 -- 2. questions テーブル作成
 create table if not exists public.questions (
@@ -26,9 +28,15 @@ create table if not exists public.questions (
   correct_answer text check (correct_answer in ('A', 'B', 'C', 'D')),
   media_url text,
   media_type text not null default 'none' check (media_type in ('none', 'image', 'video')),
+  reveal_media_url text,
+  reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video')),
   created_at timestamptz not null default now(),
   constraint unique_period_question_number unique (period, question_number)
 );
+
+alter table public.questions
+  add column if not exists reveal_media_url text,
+  add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
 
 create index if not exists idx_questions_period_number
   on public.questions (period, question_number);
@@ -59,6 +67,8 @@ begin
     preset_correct_answer = null,
     media_url = null,
     media_type = 'none',
+    reveal_media_url = null,
+    reveal_media_type = 'none',
     thinking_started_at = null,
     correct_choice = null,
     revealed_rank = 11,

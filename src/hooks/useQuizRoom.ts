@@ -67,6 +67,8 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
       next.thinking_duration_sec,
       next.correct_choice ?? '',
       next.revealed_rank,
+      next.reveal_media_url ?? '',
+      next.reveal_media_type ?? 'none',
     ].join('|')
 
     if (lastAppliedKeyRef.current === stateKey) {

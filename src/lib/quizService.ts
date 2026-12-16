@@ -39,6 +39,8 @@ function createInitialGameState(): GameState {
     preset_correct_answer: null,
     media_url: null,
     media_type: 'none',
+    reveal_media_url: null,
+    reveal_media_type: 'none',
     thinking_duration_sec: 10,
     thinking_started_at: null,
     correct_choice: null,
@@ -332,6 +334,8 @@ export async function upsertQuestion(input: {
   correct_answer: Choice | null
   media_url: string | null
   media_type: MediaType
+  reveal_media_url: string | null
+  reveal_media_type: MediaType
 }): Promise<Question> {
   const payload = {
     period: Math.max(1, Math.round(input.period)),
@@ -344,6 +348,8 @@ export async function upsertQuestion(input: {
     correct_answer: input.correct_answer,
     media_url: input.media_url?.trim() || null,
     media_type: input.media_url?.trim() ? input.media_type : 'none',
+    reveal_media_url: input.reveal_media_url?.trim() || null,
+    reveal_media_type: input.reveal_media_url?.trim() ? input.reveal_media_type : 'none',
   }
 
   if (isSupabaseConfigured && supabase) {
@@ -733,6 +739,8 @@ export async function setWaitingState(options?: {
         preset_correct_answer: null,
         media_url: null,
         media_type: 'none',
+        reveal_media_url: null,
+        reveal_media_type: 'none',
       },
       'state_update',
     )
@@ -768,6 +776,8 @@ async function resolveQuestionStagePatch(params: {
     | 'preset_correct_answer'
     | 'media_url'
     | 'media_type'
+    | 'reveal_media_url'
+    | 'reveal_media_type'
   >
   loadedQuestion: Question | null
   lookupFailed: boolean
@@ -820,6 +830,8 @@ async function resolveQuestionStagePatch(params: {
         preset_correct_answer: preset.correct_answer ?? null,
         media_url: preset.media_url ?? null,
         media_type: preset.media_type ?? ('none' as const),
+        reveal_media_url: preset.reveal_media_url ?? null,
+        reveal_media_type: preset.reveal_media_type ?? ('none' as const),
       }
     : {
         current_period: safePeriod,
@@ -833,6 +845,8 @@ async function resolveQuestionStagePatch(params: {
         preset_correct_answer: numberChanged ? null : current.preset_correct_answer,
         media_url: numberChanged ? null : current.media_url,
         media_type: numberChanged ? ('none' as const) : current.media_type,
+        reveal_media_url: numberChanged ? null : current.reveal_media_url,
+        reveal_media_type: numberChanged ? ('none' as const) : current.reveal_media_type,
       }
 
   return { patch, loadedQuestion: preset, lookupFailed }
@@ -1062,6 +1076,8 @@ export async function resetQuizAll(clearParticipants: boolean): Promise<GameStat
           preset_correct_answer: null,
           media_url: null,
           media_type: 'none',
+          reveal_media_url: null,
+          reveal_media_type: 'none',
           thinking_started_at: null,
           correct_choice: null,
           revealed_rank: 11,

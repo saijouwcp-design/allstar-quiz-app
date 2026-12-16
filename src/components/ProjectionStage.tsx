@@ -13,6 +13,7 @@ import {
   Trophy,
   Users,
   Volume2,
+  VolumeX,
 } from 'lucide-react'
 import {
   CHOICE_META,
@@ -69,7 +70,9 @@ export function ProjectionStage({
     gameState.thinking_duration_sec * 1000,
   )
   const [videoNeedsUserGesture, setVideoNeedsUserGesture] = useState(false)
+  const [revealVideoMuted, setRevealVideoMuted] = useState(!enableAudio)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const revealVideoRef = useRef<HTMLVideoElement | null>(null)
   const lastSecondRef = useRef<number | null>(null)
   const autoClosedQuestionRef = useRef<string | null>(null)
   const prevStatusRef = useRef<string>(gameState.status)
@@ -136,6 +139,63 @@ export function ProjectionStage({
   useEffect(() => {
     setVideoNeedsUserGesture(false)
   }, [gameState.media_url, gameState.question_id])
+
+  const hasRevealMedia =
+    gameState.status === 'answer_check' &&
+    gameState.correct_choice !== null &&
+    gameState.reveal_media_type !== 'none' &&
+    Boolean(gameState.reveal_media_url)
+
+  // 正解発表用メディア（動画）の自動再生・リセット制御
+  useEffect(() => {
+    const revealVideo = revealVideoRef.current
+    if (
+      gameState.status !== 'answer_check' ||
+      !gameState.correct_choice ||
+      gameState.reveal_media_type !== 'video' ||
+      !gameState.reveal_media_url
+    ) {
+      if (revealVideo) {
+        revealVideo.pause()
+        revealVideo.currentTime = 0
+      }
+      return
+    }
+
+    // 出題用動画が再生中なら停止する
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause()
+    }
+
+    if (!revealVideo) return
+    revealVideo.currentTime = 0
+
+    const startRevealPlayback = async () => {
+      const wantUnmuted = enableAudioRef.current
+      revealVideo.muted = !wantUnmuted
+      try {
+        await revealVideo.play()
+        setRevealVideoMuted(!wantUnmuted)
+      } catch {
+        // ブラウザの自動再生ポリシーで音声付きがブロックされた場合はミュートで確実に自動再生開始
+        revealVideo.muted = true
+        setRevealVideoMuted(true)
+        try {
+          await revealVideo.play()
+        } catch {
+          // ignore if element unmounted
+        }
+      }
+    }
+
+    void startRevealPlayback()
+  }, [
+    gameState.correct_choice,
+    gameState.question_id,
+    gameState.reveal_media_type,
+    gameState.reveal_media_url,
+    gameState.status,
+  ])
 
   // ステータス遷移時の効果音 & 花火演出
   useEffect(() => {
@@ -666,8 +726,74 @@ export function ProjectionStage({
               </div>
             )}
 
-            {gameState.media_type !== 'none' && gameState.media_url && (
-              <div>{renderMediaBlock('max-h-[28vh]')}</div>
+            {hasRevealMedia ? (
+              <div className="rounded-3xl border-2 border-amber-300/70 bg-gradient-to-b from-amber-500/15 via-slate-950/90 to-slate-950 p-3 shadow-[0_0_50px_rgba(251,191,36,0.28)]">
+                <div className="mb-2 flex items-center justify-between px-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3 py-0.5 text-xs font-black text-slate-950">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    正解発表メディア
+                  </span>
+                  {gameState.reveal_media_type === 'video' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextMuted = !revealVideoMuted
+                        setRevealVideoMuted(nextMuted)
+                        if (revealVideoRef.current) {
+                          revealVideoRef.current.muted = nextMuted
+                          if (revealVideoRef.current.paused) {
+                            void revealVideoRef.current.play().catch(() => {})
+                          }
+                        }
+                      }}
+                      className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-black transition ${
+                        revealVideoMuted
+                          ? 'border-amber-300 bg-amber-400 text-slate-950 animate-pulse'
+                          : 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                      }`}
+                    >
+                      {revealVideoMuted ? (
+                        <>
+                          <VolumeX className="h-3.5 w-3.5" />
+                          ミュート中（クリックで音声ON）
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5" />
+                          音声ON
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {gameState.reveal_media_type === 'image' && gameState.reveal_media_url && (
+                  <div className="overflow-hidden rounded-2xl bg-black/85 p-2">
+                    <img
+                      src={gameState.reveal_media_url}
+                      alt="正解発表メディア"
+                      className="mx-auto max-h-[38vh] w-auto rounded-xl object-contain"
+                    />
+                  </div>
+                )}
+
+                {gameState.reveal_media_type === 'video' && gameState.reveal_media_url && (
+                  <div className="overflow-hidden rounded-2xl bg-black p-1">
+                    <video
+                      ref={revealVideoRef}
+                      src={gameState.reveal_media_url}
+                      autoPlay
+                      controls
+                      playsInline
+                      muted={revealVideoMuted}
+                      className="mx-auto max-h-[38vh] w-full rounded-xl bg-black object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              gameState.media_type !== 'none' &&
+              gameState.media_url && <div>{renderMediaBlock('max-h-[28vh]')}</div>
             )}
 
             <div className="grid gap-4 md:grid-cols-2">

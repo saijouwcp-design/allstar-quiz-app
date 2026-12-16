@@ -23,6 +23,8 @@ export interface Question {
   correct_answer: Choice | null
   media_url: string | null
   media_type: MediaType
+  reveal_media_url: string | null
+  reveal_media_type: MediaType
   created_at: string
 }
 
@@ -41,6 +43,8 @@ export interface GameState {
   preset_correct_answer: Choice | null
   media_url: string | null
   media_type: MediaType
+  reveal_media_url: string | null
+  reveal_media_type: MediaType
   thinking_duration_sec: number
   thinking_started_at: string | null
   correct_choice: Choice | null

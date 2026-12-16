@@ -20,6 +20,8 @@ create table if not exists public.game_state (
   preset_correct_answer text check (preset_correct_answer in ('A', 'B', 'C', 'D')),
   media_url text,
   media_type text not null default 'none' check (media_type in ('none', 'image', 'video')),
+  reveal_media_url text,
+  reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video')),
   thinking_duration_sec integer not null default 10 check (thinking_duration_sec between 3 and 120),
   thinking_started_at timestamptz,
   correct_choice text check (correct_choice in ('A', 'B', 'C', 'D')),
@@ -44,6 +46,8 @@ create table if not exists public.questions (
   correct_answer text check (correct_answer in ('A', 'B', 'C', 'D')),
   media_url text,
   media_type text not null default 'none' check (media_type in ('none', 'image', 'video')),
+  reveal_media_url text,
+  reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video')),
   created_at timestamptz not null default now(),
   constraint unique_period_question_number unique (period, question_number)
 );
@@ -135,6 +139,8 @@ begin
     preset_correct_answer = null,
     media_url = null,
     media_type = 'none',
+    reveal_media_url = null,
+    reveal_media_type = 'none',
     thinking_started_at = null,
     correct_choice = null,
     revealed_rank = 11,

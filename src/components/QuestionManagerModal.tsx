@@ -7,6 +7,7 @@ import {
   Loader2,
   Play,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -42,6 +43,8 @@ interface FormState {
   correct_answer: Choice | null
   media_url: string
   media_type: MediaType
+  reveal_media_url: string
+  reveal_media_type: MediaType
 }
 
 function createEmptyForm(period: number, nextNumber: number): FormState {
@@ -56,7 +59,130 @@ function createEmptyForm(period: number, nextNumber: number): FormState {
     correct_answer: null,
     media_url: '',
     media_type: 'none',
+    reveal_media_url: '',
+    reveal_media_type: 'none',
   }
+}
+
+interface MediaFieldSectionProps {
+  title: string
+  accentClass: string
+  borderClass: string
+  mediaUrl: string
+  mediaType: MediaType
+  uploading: boolean
+  onUploadFile: (file: File) => Promise<void>
+  onChangeMediaUrl: (url: string) => void
+  onChangeMediaType: (type: MediaType) => void
+  onClear: () => void
+}
+
+function MediaFieldSection({
+  title,
+  accentClass,
+  borderClass,
+  mediaUrl,
+  mediaType,
+  uploading,
+  onUploadFile,
+  onChangeMediaUrl,
+  onChangeMediaType,
+  onClear,
+}: MediaFieldSectionProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      await onUploadFile(file)
+    } finally {
+      if (inputRef.current) {
+        inputRef.current.value = ''
+      }
+    }
+  }
+
+  return (
+    <div className={`rounded-2xl border ${borderClass} bg-slate-900/70 p-4`}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <label className={`text-xs font-black ${accentClass}`}>{title}</label>
+        {mediaUrl && (
+          <button
+            type="button"
+            onClick={onClear}
+            className="cursor-pointer text-xs font-bold text-rose-400 hover:underline"
+          >
+            メディアを解除
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,.mov,.mp4,.jpg,.jpeg,.png,.gif"
+          onChange={(e) => void handleFile(e)}
+          className="hidden"
+        />
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => inputRef.current?.click()}
+          className="flex cursor-pointer items-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+        >
+          {uploading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Upload className="h-4 w-4" />
+          )}
+          {uploading ? 'アップロード中...' : '画像 / 動画ファイルを選択してアップロード'}
+        </button>
+        <span className="text-[11px] text-slate-400">
+          対応形式: jpg / png / gif / mp4 / mov
+        </span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
+        <select
+          value={mediaType}
+          onChange={(e) => onChangeMediaType(e.target.value as MediaType)}
+          className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white outline-none"
+        >
+          <option value="none">メディアなし</option>
+          <option value="image">画像 (image)</option>
+          <option value="video">動画 (video)</option>
+        </select>
+        <input
+          type="text"
+          placeholder="メディアURL（アップロード後に自動入力 / 直接入力可）"
+          value={mediaUrl}
+          onChange={(e) => onChangeMediaUrl(e.target.value)}
+          className="sm:col-span-3 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-cyan-400"
+        />
+      </div>
+
+      {mediaUrl && mediaType === 'image' && (
+        <div className="mt-3 overflow-hidden rounded-xl border border-slate-700 bg-black p-2">
+          <img
+            src={mediaUrl}
+            alt="プレビュー"
+            className="mx-auto max-h-44 rounded-lg object-contain"
+          />
+        </div>
+      )}
+      {mediaUrl && mediaType === 'video' && (
+        <div className="mt-3 overflow-hidden rounded-xl border border-slate-700 bg-black p-2">
+          <video
+            src={mediaUrl}
+            controls
+            className="mx-auto max-h-44 w-full rounded-lg"
+          />
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function QuestionManagerModal({
@@ -75,9 +201,8 @@ export function QuestionManagerModal({
     return createEmptyForm(currentPeriod, maxNum + 1)
   })
   const [saving, setSaving] = useState(false)
-  const [uploading, setUploading] = useState(false)
+  const [uploadingTarget, setUploadingTarget] = useState<'question' | 'reveal' | null>(null)
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const periodOptions = useMemo(() => {
     const set = new Set<number>([1, 2, 3, currentPeriod])
@@ -117,26 +242,36 @@ export function QuestionManagerModal({
       choice_d: q.choice_d,
       correct_answer: q.correct_answer,
       media_url: q.media_url ?? '',
-      media_type: q.media_type,
+      media_type: q.media_type ?? 'none',
+      reveal_media_url: q.reveal_media_url ?? '',
+      reveal_media_type: q.reveal_media_type ?? 'none',
     })
     setFeedback(null)
   }
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploading(true)
+  const handleUploadMedia = async (target: 'question' | 'reveal', file: File) => {
+    setUploadingTarget(target)
     setFeedback(null)
     try {
       const result = await uploadQuizMedia(file)
-      setForm((prev) => ({
-        ...prev,
-        media_url: result.url,
-        media_type: result.mediaType,
-      }))
+      if (target === 'question') {
+        setForm((prev) => ({
+          ...prev,
+          media_url: result.url,
+          media_type: result.mediaType,
+        }))
+      } else {
+        setForm((prev) => ({
+          ...prev,
+          reveal_media_url: result.url,
+          reveal_media_type: result.mediaType,
+        }))
+      }
       setFeedback({
         type: 'ok',
-        text: `${result.mediaType === 'video' ? '動画' : '画像'}をアップロードしました！`,
+        text: `${target === 'reveal' ? '正解発表用' : '出題用'}${
+          result.mediaType === 'video' ? '動画' : '画像'
+        }をアップロードしました！`,
       })
     } catch (err) {
       setFeedback({
@@ -144,16 +279,13 @@ export function QuestionManagerModal({
         text: err instanceof Error ? err.message : 'アップロードに失敗しました',
       })
     } finally {
-      setUploading(false)
-      if (fileInputRef.current) {
-        fileInputRef.current.value = ''
-      }
+      setUploadingTarget(null)
     }
   }
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (saving || uploading) return
+    if (saving || uploadingTarget !== null) return
     if (!form.title.trim()) {
       setFeedback({ type: 'err', text: '問題文を入力してください' })
       return
@@ -173,6 +305,8 @@ export function QuestionManagerModal({
         correct_answer: form.correct_answer,
         media_url: form.media_url.trim() || null,
         media_type: form.media_url.trim() ? form.media_type : 'none',
+        reveal_media_url: form.reveal_media_url.trim() || null,
+        reveal_media_type: form.reveal_media_url.trim() ? form.reveal_media_type : 'none',
       })
       onQuestionsChanged?.()
       const maxNum = questions
@@ -330,16 +464,22 @@ export function QuestionManagerModal({
                                 ? `正解: ${q.correct_answer}`
                                 : '未設定（当日決定）'}
                             </span>
-                            {q.media_type === 'image' && (
+                            {q.media_type === 'image' && q.media_url && (
                               <span className="inline-flex items-center gap-1 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">
                                 <ImageIcon className="h-3 w-3" />
                                 画像
                               </span>
                             )}
-                            {q.media_type === 'video' && (
+                            {q.media_type === 'video' && q.media_url && (
                               <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
                                 <Film className="h-3 w-3" />
                                 動画
+                              </span>
+                            )}
+                            {q.reveal_media_type !== 'none' && q.reveal_media_url && (
+                              <span className="inline-flex items-center gap-1 rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                <Sparkles className="h-3 w-3" />
+                                正解{q.reveal_media_type === 'video' ? '動画' : '画像'}
                               </span>
                             )}
                           </div>
@@ -522,114 +662,71 @@ export function QuestionManagerModal({
               </div>
             </div>
 
-            {/* メディアアップロード */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-black text-cyan-300">
-                  画像・動画メディア添付（スクリーン投影専用）
-                </label>
-                {form.media_url && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm((prev) => ({
-                        ...prev,
-                        media_url: '',
-                        media_type: 'none',
-                      }))
-                    }
-                    className="cursor-pointer text-xs font-bold text-rose-400 hover:underline"
-                  >
-                    メディアを解除
-                  </button>
-                )}
-              </div>
+            {/* 出題用メディア */}
+            <MediaFieldSection
+              title="出題用メディア添付（待機・シンキングタイム中に投影）"
+              accentClass="text-cyan-300"
+              borderClass="border-slate-800"
+              mediaUrl={form.media_url}
+              mediaType={form.media_type}
+              uploading={uploadingTarget === 'question'}
+              onUploadFile={(file) => handleUploadMedia('question', file)}
+              onChangeMediaType={(type) =>
+                setForm((prev) => ({ ...prev, media_type: type }))
+              }
+              onChangeMediaUrl={(url) =>
+                setForm((prev) => ({
+                  ...prev,
+                  media_url: url,
+                  media_type:
+                    url.trim() && prev.media_type === 'none'
+                      ? 'image'
+                      : prev.media_type,
+                }))
+              }
+              onClear={() =>
+                setForm((prev) => ({
+                  ...prev,
+                  media_url: '',
+                  media_type: 'none',
+                }))
+              }
+            />
 
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,.mov,.mp4,.jpg,.jpeg,.png,.gif"
-                  onChange={(e) => void handleFileChange(e)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex cursor-pointer items-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-4 py-2 text-xs font-black text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
-                >
-                  {uploading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4" />
-                  )}
-                  {uploading
-                    ? 'アップロード中...'
-                    : '画像 / 動画ファイルを選択してアップロード'}
-                </button>
-                <span className="text-[11px] text-slate-400">
-                  対応形式: jpg / png / gif / mp4 / mov
-                </span>
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
-                <select
-                  value={form.media_type}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      media_type: e.target.value as MediaType,
-                    }))
-                  }
-                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white outline-none"
-                >
-                  <option value="none">メディアなし</option>
-                  <option value="image">画像 (image)</option>
-                  <option value="video">動画 (video)</option>
-                </select>
-                <input
-                  type="text"
-                  placeholder="メディアURL（アップロード後に自動入力）"
-                  value={form.media_url}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      media_url: e.target.value,
-                      media_type:
-                        e.target.value.trim() && prev.media_type === 'none'
-                          ? 'image'
-                          : prev.media_type,
-                    }))
-                  }
-                  className="sm:col-span-3 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-cyan-400"
-                />
-              </div>
-
-              {/* プレビュー */}
-              {form.media_url && form.media_type === 'image' && (
-                <div className="mt-3 overflow-hidden rounded-xl border border-slate-700 bg-black p-2">
-                  <img
-                    src={form.media_url}
-                    alt="プレビュー"
-                    className="mx-auto max-h-48 rounded-lg object-contain"
-                  />
-                </div>
-              )}
-              {form.media_url && form.media_type === 'video' && (
-                <div className="mt-3 overflow-hidden rounded-xl border border-slate-700 bg-black p-2">
-                  <video
-                    src={form.media_url}
-                    controls
-                    className="mx-auto max-h-48 w-full rounded-lg"
-                  />
-                </div>
-              )}
-            </div>
+            {/* 正解発表用メディア */}
+            <MediaFieldSection
+              title="正解発表用メディア（正解発表時に /screen で自動表示・動画自動再生）"
+              accentClass="text-amber-300"
+              borderClass="border-amber-400/35"
+              mediaUrl={form.reveal_media_url}
+              mediaType={form.reveal_media_type}
+              uploading={uploadingTarget === 'reveal'}
+              onUploadFile={(file) => handleUploadMedia('reveal', file)}
+              onChangeMediaType={(type) =>
+                setForm((prev) => ({ ...prev, reveal_media_type: type }))
+              }
+              onChangeMediaUrl={(url) =>
+                setForm((prev) => ({
+                  ...prev,
+                  reveal_media_url: url,
+                  reveal_media_type:
+                    url.trim() && prev.reveal_media_type === 'none'
+                      ? 'image'
+                      : prev.reveal_media_type,
+                }))
+              }
+              onClear={() =>
+                setForm((prev) => ({
+                  ...prev,
+                  reveal_media_url: '',
+                  reveal_media_type: 'none',
+                }))
+              }
+            />
 
             <button
               type="submit"
-              disabled={saving || uploading}
+              disabled={saving || uploadingTarget !== null}
               className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 py-3.5 text-sm font-black text-slate-950 shadow-[0_0_25px_rgba(251,191,36,0.4)] transition hover:brightness-110 disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
