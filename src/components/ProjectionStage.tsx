@@ -35,6 +35,7 @@ interface ProjectionStageProps {
   onAutoCloseThinking?: () => void
   onSelectCorrectChoice?: (choice: Choice) => void
   enableAudio?: boolean
+  clockOffsetMs?: number
   videoSignal?: { action: VideoAction; seq: number } | null
 }
 
@@ -61,6 +62,7 @@ export function ProjectionStage({
   onAutoCloseThinking,
   onSelectCorrectChoice,
   enableAudio = true,
+  clockOffsetMs = 0,
   videoSignal = null,
 }: ProjectionStageProps) {
   const [remainingMs, setRemainingMs] = useState<number>(
@@ -73,6 +75,13 @@ export function ProjectionStage({
   const prevStatusRef = useRef<string>(gameState.status)
   const prevCorrectRef = useRef<Choice | null>(gameState.correct_choice)
   const prevRevealedRef = useRef<number>(gameState.revealed_rank)
+
+  const enableAudioRef = useRef(enableAudio)
+  enableAudioRef.current = enableAudio
+  const autoCloseOnZeroRef = useRef(autoCloseOnZero)
+  autoCloseOnZeroRef.current = autoCloseOnZero
+  const onAutoCloseThinkingRef = useRef(onAutoCloseThinking)
+  onAutoCloseThinkingRef.current = onAutoCloseThinking
 
   const joinUrl = useMemo(() => {
     if (typeof window === 'undefined') return ''
@@ -201,53 +210,63 @@ export function ProjectionStage({
     gameState.status,
   ])
 
-  // シンキングタイムのカウントダウン
+  // シンキングタイムのカウントダウン（開始タイムスタンプ基準・依存配列最小化）
   useEffect(() => {
     if (gameState.status !== 'thinking') {
       lastSecondRef.current = null
       return
     }
 
-    const durationMs = gameState.thinking_duration_sec * 1000
-    const startedAtMs = gameState.thinking_started_at
+    lastSecondRef.current = null
+    const durationSec = Math.max(1, Number(gameState.thinking_duration_sec) || 10)
+    const durationMs = durationSec * 1000
+    const rawStartedAtMs = gameState.thinking_started_at
       ? new Date(gameState.thinking_started_at).getTime()
       : Date.now()
+    const startedAtMs = rawStartedAtMs + clockOffsetMs
 
     const tick = () => {
-      const elapsed = Math.max(0, Date.now() - startedAtMs)
-      const left = Math.max(0, durationMs - elapsed)
+      const now = Date.now()
+      const left = Math.max(0, startedAtMs + durationMs - now)
+      const secLeft = Math.max(0, Math.ceil(left / 1000))
       setRemainingMs(left)
 
-      const secLeft = Math.ceil(left / 1000)
       if (lastSecondRef.current !== secLeft) {
         lastSecondRef.current = secLeft
-        if (enableAudio && secLeft > 0 && secLeft <= gameState.thinking_duration_sec) {
+        console.log('[Quiz][Countdown] 残り秒数計算:', {
+          path: typeof window !== 'undefined' ? window.location.pathname : '',
+          now,
+          started_at: gameState.thinking_started_at,
+          startedAtMs,
+          durationSec,
+          remainingSec: secLeft,
+          clockOffsetMs,
+        })
+        if (enableAudioRef.current && secLeft > 0 && secLeft <= durationSec) {
           soundEngine.playTick(secLeft <= 3)
         }
       }
 
       if (
         left <= 0 &&
-        autoCloseOnZero &&
-        onAutoCloseThinking &&
+        autoCloseOnZeroRef.current &&
+        onAutoCloseThinkingRef.current &&
         autoClosedQuestionRef.current !== gameState.question_id
       ) {
         autoClosedQuestionRef.current = gameState.question_id
-        onAutoCloseThinking()
+        onAutoCloseThinkingRef.current()
       }
     }
 
     tick()
-    const id = window.setInterval(tick, 50)
+    const id = window.setInterval(tick, 100)
     return () => window.clearInterval(id)
   }, [
-    autoCloseOnZero,
-    enableAudio,
+    clockOffsetMs,
     gameState.question_id,
     gameState.status,
     gameState.thinking_duration_sec,
     gameState.thinking_started_at,
-    onAutoCloseThinking,
   ])
 
   const participantCount = participants.length

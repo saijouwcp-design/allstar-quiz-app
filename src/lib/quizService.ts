@@ -601,10 +601,15 @@ async function patchGameState(
       .single()
     if (error) throw error
     const nextState = { ...createInitialGameState(), ...(data as Partial<GameState>) }
+    const startedAtMs = nextState.thinking_started_at
+      ? new Date(nextState.thinking_started_at).getTime()
+      : undefined
     await broadcastSupabaseSignal({
       type: signalType,
       gameState: nextState,
       questionId: nextState.question_id,
+      startedAtMs,
+      durationSec: nextState.thinking_duration_sec,
       sentAtMs: Date.now(),
     })
     return nextState
@@ -617,10 +622,15 @@ async function patchGameState(
     updated_at: updatedAt,
   }
   writeDemoStore(store)
+  const startedAtMs = store.gameState.thinking_started_at
+    ? new Date(store.gameState.thinking_started_at).getTime()
+    : undefined
   emitDemoSignal({
     type: signalType,
     gameState: store.gameState,
     questionId: store.gameState.question_id,
+    startedAtMs,
+    durationSec: store.gameState.thinking_duration_sec,
     sentAtMs: Date.now(),
   })
   return store.gameState
@@ -671,6 +681,7 @@ async function resolveQuestionStagePatch(params: {
   questionNumber: number
   manualTitle?: string
   fallbackPreset?: Question | null
+  currentState?: GameState
 }): Promise<{
   patch: Pick<
     GameState,
@@ -689,7 +700,7 @@ async function resolveQuestionStagePatch(params: {
   loadedQuestion: Question | null
   lookupFailed: boolean
 }> {
-  const current = await fetchGameState()
+  const current = params.currentState ?? (await fetchGameState())
   const safePeriod = Math.max(1, Math.round(Number(params.period) || 1))
   const safeNum = Math.max(1, Math.round(Number(params.questionNumber) || 1))
 
@@ -802,25 +813,41 @@ export async function startThinkingTime(options: {
   lookupFailed: boolean
 }> {
   const current = await fetchGameState()
-  const nowIso = new Date().toISOString()
   const targetPeriod = Number(options.period ?? current.current_period) || 1
+  const safeDuration = Math.max(
+    3,
+    Math.min(120, Math.round(Number(options.durationSec) || 10)),
+  )
 
-  // 「読込」ボタンと同一の共通ロジックで事前登録問題を解決し、タイマー開始状態へ更新する
+  // 「読込」ボタンと同一の共通ロジックで事前登録問題を解決（先にDB読込を完了させる）
   const { patch, loadedQuestion, lookupFailed } = await resolveQuestionStagePatch({
     period: targetPeriod,
     questionNumber: options.questionNumber,
     manualTitle: options.questionTitle,
     fallbackPreset: options.fallbackPreset,
+    currentState: current,
+  })
+
+  // DB読込完了後、更新・ブロードキャスト直前の時刻を thinking_started_at として確定する
+  const nowMs = Date.now()
+  const nowIso = new Date(nowMs).toISOString()
+  const remainingSecAtSend = Math.max(
+    0,
+    Math.ceil((nowMs + safeDuration * 1000 - nowMs) / 1000),
+  )
+  console.log('[Quiz][startThinkingTime] 送信:', {
+    now: nowMs,
+    nowIso,
+    started_at: nowIso,
+    durationSec: safeDuration,
+    remainingSec: remainingSecAtSend,
   })
 
   const nextState = await patchGameState(
     {
       ...patch,
       status: 'thinking',
-      thinking_duration_sec: Math.max(
-        3,
-        Math.min(120, Math.round(Number(options.durationSec) || 10)),
-      ),
+      thinking_duration_sec: safeDuration,
       thinking_started_at: nowIso,
       correct_choice: null,
       revealed_rank: 11,

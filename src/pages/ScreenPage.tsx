@@ -15,7 +15,15 @@ export function ScreenPage() {
     setVideoSignal((prev) => ({ action, seq: (prev?.seq ?? 0) + 1 }))
   }, [])
 
-  const { gameState, participants, answers, loading, error, reload } = useQuizRoom({
+  const {
+    gameState,
+    participants,
+    answers,
+    clockOffsetMs,
+    loading,
+    error,
+    reload,
+  } = useQuizRoom({
     includeHostData: true,
     onVideoControl: handleVideoAction,
   })
@@ -53,6 +61,7 @@ export function ScreenPage() {
         answers={answers}
         showQrOnWaiting
         enableAudio={!muted}
+        clockOffsetMs={clockOffsetMs}
         videoSignal={videoSignal}
       />
 

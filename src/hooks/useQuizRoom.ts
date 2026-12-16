@@ -31,6 +31,7 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
   const [questions, setQuestions] = useState<Question[]>([])
   const [participants, setParticipants] = useState<Participant[]>([])
   const [answers, setAnswers] = useState<Answer[]>([])
+  const [clockOffsetMs, setClockOffsetMs] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,11 +39,26 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
   callbacksRef.current = options
 
   const lastSeenQuestionIdRef = useRef<string | null>(null)
+  const lastAppliedKeyRef = useRef<string | null>(null)
   const answersRefreshTimerRef = useRef<number | null>(null)
   const participantsRefreshTimerRef = useRef<number | null>(null)
   const questionsRefreshTimerRef = useRef<number | null>(null)
 
   const applyGameState = useCallback((next: GameState, isInitial = false) => {
+    const stateKey = [
+      next.updated_at,
+      next.status,
+      next.question_id,
+      next.thinking_started_at ?? '',
+      next.thinking_duration_sec,
+      next.correct_choice ?? '',
+      next.revealed_rank,
+    ].join('|')
+
+    if (lastAppliedKeyRef.current === stateKey) {
+      return
+    }
+    lastAppliedKeyRef.current = stateKey
     setGameState(next)
     if (
       next.status === 'thinking' &&
@@ -161,6 +177,34 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
           return
         }
 
+        if (signal.type === 'question_start') {
+          const receiveNow = Date.now()
+          const startedAtMs =
+            signal.startedAtMs ??
+            (signal.gameState?.thinking_started_at
+              ? new Date(signal.gameState.thinking_started_at).getTime()
+              : receiveNow)
+          const durationSec =
+            signal.durationSec ?? signal.gameState?.thinking_duration_sec ?? 10
+          const rawSkew = signal.sentAtMs ? receiveNow - signal.sentAtMs : 0
+          const effectiveSkew = Math.abs(rawSkew) > 1500 ? rawSkew : 0
+          setClockOffsetMs(effectiveSkew)
+
+          const calcRemainingSec = Math.max(
+            0,
+            Math.ceil((startedAtMs + effectiveSkew + durationSec * 1000 - receiveNow) / 1000),
+          )
+          console.log('[Quiz][Realtime] question_start受信:', {
+            path: typeof window !== 'undefined' ? window.location.pathname : '',
+            now: receiveNow,
+            started_at: signal.gameState?.thinking_started_at ?? null,
+            startedAtMs,
+            durationSec,
+            remainingSec: calcRemainingSec,
+            clockOffsetMs: effectiveSkew,
+          })
+        }
+
         if (signal.gameState) {
           applyGameState(signal.gameState)
           if (includeHostData && signal.type === 'state_update') {
@@ -215,6 +259,7 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
     questions,
     participants,
     answers,
+    clockOffsetMs,
     loading,
     error,
     reload: () => loadAll(false),

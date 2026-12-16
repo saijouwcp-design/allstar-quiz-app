@@ -95,5 +95,7 @@ export interface RealtimeSignal {
   questionId?: string
   participantId?: string
   videoAction?: VideoAction
+  startedAtMs?: number
+  durationSec?: number
   sentAtMs?: number
 }
