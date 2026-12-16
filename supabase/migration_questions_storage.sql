@@ -67,12 +67,23 @@ begin
 end;
 $$;
 
+-- 3.5 サーバー基準時刻取得用 RPC（端末間の時計ズレ補正用）
+create or replace function public.get_server_time()
+returns timestamptz
+language sql
+stable
+security definer
+as $$
+  select now();
+$$;
+
 -- 4. 権限付与（anon / authenticated）& 全テーブル RLS & Realtime 有効化
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on table public.game_state to anon, authenticated;
 grant select, insert, update, delete on table public.questions to anon, authenticated;
 grant select, insert, update, delete on table public.participants to anon, authenticated;
 grant select, insert, update, delete on table public.answers to anon, authenticated;
+grant execute on function public.get_server_time() to anon, authenticated;
 grant execute on function public.judge_question_answers(uuid, text) to anon, authenticated;
 grant execute on function public.reset_quiz_data(boolean) to anon, authenticated;
 

@@ -4,7 +4,10 @@ import {
   fetchGameState,
   fetchParticipants,
   fetchQuestions,
+  getServerClockOffsetMs,
+  isServerClockSynced,
   subscribeQuizRealtime,
+  syncServerClockOffset,
 } from '../lib/quizService'
 import { formatSupabaseError } from '../lib/supabase'
 import type {
@@ -40,11 +43,22 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
 
   const lastSeenQuestionIdRef = useRef<string | null>(null)
   const lastAppliedKeyRef = useRef<string | null>(null)
+  const lastAppliedUpdatedAtMsRef = useRef<number>(0)
   const answersRefreshTimerRef = useRef<number | null>(null)
   const participantsRefreshTimerRef = useRef<number | null>(null)
   const questionsRefreshTimerRef = useRef<number | null>(null)
 
   const applyGameState = useCallback((next: GameState, isInitial = false) => {
+    const nextUpdatedMs = next.updated_at ? new Date(next.updated_at).getTime() : 0
+    if (
+      !isInitial &&
+      Number.isFinite(nextUpdatedMs) &&
+      lastAppliedUpdatedAtMsRef.current > 0 &&
+      nextUpdatedMs < lastAppliedUpdatedAtMsRef.current
+    ) {
+      return
+    }
+
     const stateKey = [
       next.updated_at,
       next.status,
@@ -59,6 +73,9 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
       return
     }
     lastAppliedKeyRef.current = stateKey
+    if (Number.isFinite(nextUpdatedMs)) {
+      lastAppliedUpdatedAtMsRef.current = nextUpdatedMs
+    }
     setGameState(next)
     if (
       next.status === 'thinking' &&
@@ -75,7 +92,13 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
   const loadAll = useCallback(
     async (isInitial = false) => {
       try {
-        const state = await fetchGameState()
+        const [clockSync, state] = await Promise.all([
+          syncServerClockOffset(),
+          fetchGameState(),
+        ])
+        if (clockSync.synced) {
+          setClockOffsetMs(clockSync.offsetMs)
+        }
         applyGameState(state, isInitial)
 
         if (includeHostData) {
@@ -167,6 +190,8 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
 
         if (signal.type === 'data_reset') {
           lastSeenQuestionIdRef.current = null
+          lastAppliedUpdatedAtMsRef.current = 0
+          lastAppliedKeyRef.current = null
           if (signal.gameState) {
             applyGameState(signal.gameState)
           }
@@ -186,22 +211,30 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
               : receiveNow)
           const durationSec =
             signal.durationSec ?? signal.gameState?.thinking_duration_sec ?? 10
-          const rawSkew = signal.sentAtMs ? receiveNow - signal.sentAtMs : 0
-          const effectiveSkew = Math.abs(rawSkew) > 1500 ? rawSkew : 0
-          setClockOffsetMs(effectiveSkew)
 
+          const bothServerSynced = isServerClockSynced() && Boolean(signal.serverSynced)
+          const effectiveOffset = bothServerSynced
+            ? getServerClockOffsetMs()
+            : signal.sentAtMs
+              ? signal.sentAtMs - receiveNow
+              : getServerClockOffsetMs()
+
+          setClockOffsetMs(effectiveOffset)
+
+          const adjustedNow = receiveNow + effectiveOffset
           const calcRemainingSec = Math.max(
             0,
-            Math.ceil((startedAtMs + effectiveSkew + durationSec * 1000 - receiveNow) / 1000),
+            Math.ceil((startedAtMs + durationSec * 1000 - adjustedNow) / 1000),
           )
           console.log('[Quiz][Realtime] question_start受信:', {
             path: typeof window !== 'undefined' ? window.location.pathname : '',
-            now: receiveNow,
-            started_at: signal.gameState?.thinking_started_at ?? null,
-            startedAtMs,
+            received_started_at: signal.gameState?.thinking_started_at ?? null,
+            device_now: receiveNow,
+            adjusted_now: adjustedNow,
+            clockOffsetMs: effectiveOffset,
+            bothServerSynced,
             durationSec,
             remainingSec: calcRemainingSec,
-            clockOffsetMs: effectiveSkew,
           })
         }
 
@@ -234,6 +267,11 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
         } else if (table === 'participants') {
           scheduleParticipantsRefresh()
         }
+      },
+      onSubscribed: () => {
+        void fetchGameState()
+          .then((s) => applyGameState(s))
+          .catch(() => {})
       },
     })
 

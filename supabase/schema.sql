@@ -77,6 +77,16 @@ create index if not exists idx_answers_question_id on public.answers (question_i
 create index if not exists idx_answers_period on public.answers (period);
 create index if not exists idx_answers_participant_period on public.answers (participant_id, period);
 
+-- 4.5 サーバー基準時刻取得用 RPC（端末間の時計ズレ補正用）
+create or replace function public.get_server_time()
+returns timestamptz
+language sql
+stable
+security definer
+as $$
+  select now();
+$$;
+
 -- 5. 正解判定を一括実行する RPC 関数
 create or replace function public.judge_question_answers(
   p_question_id uuid,
@@ -139,6 +149,7 @@ grant select, insert, update, delete on table public.game_state to anon, authent
 grant select, insert, update, delete on table public.questions to anon, authenticated;
 grant select, insert, update, delete on table public.participants to anon, authenticated;
 grant select, insert, update, delete on table public.answers to anon, authenticated;
+grant execute on function public.get_server_time() to anon, authenticated;
 grant execute on function public.judge_question_answers(uuid, text) to anon, authenticated;
 grant execute on function public.reset_quiz_data(boolean) to anon, authenticated;
 

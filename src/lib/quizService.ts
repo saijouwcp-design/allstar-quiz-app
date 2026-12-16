@@ -97,10 +97,63 @@ function emitDemoSignal(signal: RealtimeSignal) {
 }
 
 let sharedSupabaseChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null
+let isChannelSubscribed = false
 const signalListeners = new Set<(signal: RealtimeSignal) => void>()
 const dbListeners = new Set<
   (table: 'game_state' | 'questions' | 'participants' | 'answers') => void
 >()
+const subscribedListeners = new Set<() => void>()
+
+let serverClockOffsetMs = 0
+let serverClockSynced = false
+
+export function getServerClockOffsetMs(): number {
+  return serverClockOffsetMs
+}
+
+export function isServerClockSynced(): boolean {
+  return serverClockSynced
+}
+
+export function getSyncedNowMs(): number {
+  return Date.now() + serverClockOffsetMs
+}
+
+export async function syncServerClockOffset(): Promise<{
+  synced: boolean
+  offsetMs: number
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    serverClockOffsetMs = 0
+    serverClockSynced = false
+    return { synced: false, offsetMs: 0 }
+  }
+  try {
+    const t0 = Date.now()
+    const { data, error } = await supabase.rpc('get_server_time')
+    const t1 = Date.now()
+    if (error || !data) {
+      return { synced: serverClockSynced, offsetMs: serverClockOffsetMs }
+    }
+    const serverMs = new Date(String(data)).getTime()
+    if (!Number.isFinite(serverMs)) {
+      return { synced: serverClockSynced, offsetMs: serverClockOffsetMs }
+    }
+    const localMid = (t0 + t1) / 2
+    serverClockOffsetMs = Math.round(serverMs - localMid)
+    serverClockSynced = true
+    console.log('[Quiz][ClockSync] Supabaseサーバー時刻同期完了:', {
+      serverTime: String(data),
+      serverMs,
+      localMid: Math.round(localMid),
+      rttMs: t1 - t0,
+      serverOffsetMs: serverClockOffsetMs,
+    })
+    return { synced: true, offsetMs: serverClockOffsetMs }
+  } catch {
+    return { synced: serverClockSynced, offsetMs: serverClockOffsetMs }
+  }
+}
 
 function ensureSupabaseSubscription() {
   if (!supabase || sharedSupabaseChannel) return
@@ -135,7 +188,14 @@ function ensureSupabaseSubscription() {
       { event: '*', schema: 'public', table: 'answers' },
       () => dbListeners.forEach((cb) => cb('answers')),
     )
-    .subscribe()
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        isChannelSubscribed = true
+        subscribedListeners.forEach((cb) => cb())
+      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+        isChannelSubscribed = false
+      }
+    })
 
   sharedSupabaseChannel = ch
 }
@@ -155,14 +215,24 @@ async function broadcastSupabaseSignal(signal: RealtimeSignal) {
 export function subscribeQuizRealtime(handlers: {
   onSignal: (signal: RealtimeSignal) => void
   onTableChange: (table: 'game_state' | 'questions' | 'participants' | 'answers') => void
+  onSubscribed?: () => void
 }): () => void {
   if (isSupabaseConfigured && supabase) {
     ensureSupabaseSubscription()
     signalListeners.add(handlers.onSignal)
     dbListeners.add(handlers.onTableChange)
+    if (handlers.onSubscribed) {
+      subscribedListeners.add(handlers.onSubscribed)
+      if (isChannelSubscribed) {
+        handlers.onSubscribed()
+      }
+    }
     return () => {
       signalListeners.delete(handlers.onSignal)
       dbListeners.delete(handlers.onTableChange)
+      if (handlers.onSubscribed) {
+        subscribedListeners.delete(handlers.onSubscribed)
+      }
     }
   }
 
@@ -590,7 +660,7 @@ async function patchGameState(
   patch: Partial<GameState>,
   signalType: RealtimeSignal['type'] = 'state_update',
 ): Promise<GameState> {
-  const updatedAt = new Date().toISOString()
+  const updatedAt = new Date(getSyncedNowMs()).toISOString()
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
@@ -610,7 +680,8 @@ async function patchGameState(
       questionId: nextState.question_id,
       startedAtMs,
       durationSec: nextState.thinking_duration_sec,
-      sentAtMs: Date.now(),
+      serverSynced: serverClockSynced,
+      sentAtMs: getSyncedNowMs(),
     })
     return nextState
   }
@@ -631,6 +702,7 @@ async function patchGameState(
     questionId: store.gameState.question_id,
     startedAtMs,
     durationSec: store.gameState.thinking_duration_sec,
+    serverSynced: false,
     sentAtMs: Date.now(),
   })
   return store.gameState
@@ -828,19 +900,25 @@ export async function startThinkingTime(options: {
     currentState: current,
   })
 
-  // DB読込完了後、更新・ブロードキャスト直前の時刻を thinking_started_at として確定する
-  const nowMs = Date.now()
+  if (!serverClockSynced) {
+    await syncServerClockOffset()
+  }
+
+  // DB読込完了後、更新・ブロードキャスト直前のサーバー基準時刻を thinking_started_at として確定する
+  const nowMs = getSyncedNowMs()
   const nowIso = new Date(nowMs).toISOString()
   const remainingSecAtSend = Math.max(
     0,
     Math.ceil((nowMs + safeDuration * 1000 - nowMs) / 1000),
   )
   console.log('[Quiz][startThinkingTime] 送信:', {
-    now: nowMs,
-    nowIso,
+    device_now: Date.now(),
+    synced_now: nowMs,
     started_at: nowIso,
     durationSec: safeDuration,
     remainingSec: remainingSecAtSend,
+    serverClockSynced,
+    serverClockOffsetMs,
   })
 
   const nextState = await patchGameState(

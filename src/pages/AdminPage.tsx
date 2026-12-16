@@ -8,7 +8,16 @@ import { computeRankings, formatTimeMs } from '../lib/ranking'
 import { soundEngine } from '../lib/soundEngine'
 
 export function AdminPage() {
-  const { gameState, questions, participants, answers, loading, error, reload } = useQuizRoom({
+  const {
+    gameState,
+    questions,
+    participants,
+    answers,
+    clockOffsetMs,
+    loading,
+    error,
+    reload,
+  } = useQuizRoom({
     includeHostData: true,
   })
   const [muted, setMuted] = useState(true)
@@ -28,14 +37,15 @@ export function AdminPage() {
     const targetEnd = startedMs + gameState.thinking_duration_sec * 1000
 
     const id = window.setInterval(() => {
-      if (Date.now() >= targetEnd && autoClosedRef.current !== gameState.question_id) {
+      const adjustedNow = Date.now() + clockOffsetMs
+      if (adjustedNow >= targetEnd && autoClosedRef.current !== gameState.question_id) {
         autoClosedRef.current = gameState.question_id
         void closeThinkingToAnswerCheck()
       }
     }, 150)
 
     return () => window.clearInterval(id)
-  }, [autoCloseOnZero, gameState])
+  }, [autoCloseOnZero, clockOffsetMs, gameState])
 
   const periodTop5 = useMemo(() => {
     if (!gameState) return []

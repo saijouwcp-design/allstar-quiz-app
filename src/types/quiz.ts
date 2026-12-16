@@ -97,5 +97,6 @@ export interface RealtimeSignal {
   videoAction?: VideoAction
   startedAtMs?: number
   durationSec?: number
+  serverSynced?: boolean
   sentAtMs?: number
 }

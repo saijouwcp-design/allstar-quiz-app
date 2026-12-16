@@ -220,14 +220,14 @@ export function ProjectionStage({
     lastSecondRef.current = null
     const durationSec = Math.max(1, Number(gameState.thinking_duration_sec) || 10)
     const durationMs = durationSec * 1000
-    const rawStartedAtMs = gameState.thinking_started_at
+    const startedAtMs = gameState.thinking_started_at
       ? new Date(gameState.thinking_started_at).getTime()
-      : Date.now()
-    const startedAtMs = rawStartedAtMs + clockOffsetMs
+      : Date.now() + clockOffsetMs
 
     const tick = () => {
-      const now = Date.now()
-      const left = Math.max(0, startedAtMs + durationMs - now)
+      const deviceNow = Date.now()
+      const adjustedNow = deviceNow + clockOffsetMs
+      const left = Math.max(0, startedAtMs + durationMs - adjustedNow)
       const secLeft = Math.max(0, Math.ceil(left / 1000))
       setRemainingMs(left)
 
@@ -235,12 +235,12 @@ export function ProjectionStage({
         lastSecondRef.current = secLeft
         console.log('[Quiz][Countdown] 残り秒数計算:', {
           path: typeof window !== 'undefined' ? window.location.pathname : '',
-          now,
-          started_at: gameState.thinking_started_at,
-          startedAtMs,
+          received_started_at: gameState.thinking_started_at,
+          device_now: deviceNow,
+          clockOffsetMs,
+          adjusted_now: adjustedNow,
           durationSec,
           remainingSec: secLeft,
-          clockOffsetMs,
         })
         if (enableAudioRef.current && secLeft > 0 && secLeft <= durationSec) {
           soundEngine.playTick(secLeft <= 3)
