@@ -433,6 +433,11 @@ export function ProjectionStage({
         </div>
 
         <div className="flex items-center gap-3">
+          {gameState.is_practice && (
+            <div className="flex items-center gap-1.5 rounded-xl border-2 border-fuchsia-400/70 bg-fuchsia-600/25 px-3.5 py-2 text-xs font-black tracking-wider text-fuchsia-200 shadow-[0_0_20px_rgba(217,70,239,0.35)]">
+              🧪 練習問題（スコア対象外）
+            </div>
+          )}
           <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-gradient-to-r from-amber-500/20 to-yellow-500/10 px-4 py-2">
             <Flame className="h-4 w-4 text-amber-300" />
             <span className="text-sm font-black tracking-wider text-amber-200">
@@ -440,7 +445,9 @@ export function ProjectionStage({
             </span>
             <span className="text-slate-500">/</span>
             <span className="font-mono-num text-sm font-black text-cyan-300">
-              第{gameState.current_question_number}問
+              {gameState.is_practice
+                ? `練習${gameState.current_question_number}`
+                : `第${gameState.current_question_number}問`}
             </span>
           </div>
 
@@ -461,9 +468,17 @@ export function ProjectionStage({
         {gameState.status === 'waiting' && hasLoadedQuestionContent && (
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/50 bg-cyan-500/15 px-4 py-1.5 text-xs font-black tracking-widest text-cyan-300">
+              <div
+                className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-black tracking-widest ${
+                  gameState.is_practice
+                    ? 'border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-200'
+                    : 'border-cyan-400/50 bg-cyan-500/15 text-cyan-300'
+                }`}
+              >
                 <Radio className="h-4 w-4 animate-pulse" />
-                第{gameState.current_period}ピリオド・第{gameState.current_question_number}問 スタンバイ（回答開始までお待ちください）
+                {gameState.is_practice
+                  ? `🧪 第${gameState.current_period}ピリオド・練習問題（スコア対象外）スタンバイ`
+                  : `第${gameState.current_period}ピリオド・第${gameState.current_question_number}問 スタンバイ（回答開始までお待ちください）`}
               </div>
               {showQrOnWaiting && (
                 <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950/85 px-3 py-1.5 text-xs text-slate-300">
@@ -587,11 +602,18 @@ export function ProjectionStage({
         {/* ================= 2. シンキングタイム ================= */}
         {gameState.status === 'thinking' && (
           <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-5">
-            <div className="flex items-center gap-3 rounded-full border-2 border-rose-500/70 bg-rose-600/20 px-6 py-2 shadow-[0_0_35px_rgba(244,63,94,0.45)]">
-              <span className="h-3 w-3 animate-ping rounded-full bg-rose-400" />
-              <span className="font-display text-lg font-black tracking-[0.2em] text-rose-200">
-                THINKING TIME — 回答受付中！
-              </span>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {gameState.is_practice && (
+                <span className="rounded-full border-2 border-fuchsia-400/70 bg-fuchsia-600/30 px-5 py-2 text-sm font-black tracking-wider text-fuchsia-100 shadow-[0_0_25px_rgba(217,70,239,0.45)]">
+                  🧪 練習問題（スコア対象外）
+                </span>
+              )}
+              <div className="flex items-center gap-3 rounded-full border-2 border-rose-500/70 bg-rose-600/20 px-6 py-2 shadow-[0_0_35px_rgba(244,63,94,0.45)]">
+                <span className="h-3 w-3 animate-ping rounded-full bg-rose-400" />
+                <span className="font-display text-lg font-black tracking-[0.2em] text-rose-200">
+                  THINKING TIME — 回答受付中！
+                </span>
+              </div>
             </div>
 
             {gameState.question_title && (
@@ -697,8 +719,15 @@ export function ProjectionStage({
           <div className="mx-auto w-full max-w-6xl space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-amber-500/15 px-4 py-1 text-xs font-black tracking-widest text-amber-300">
-                  ANSWER CHECK — 回答締切！
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-amber-500/15 px-4 py-1 text-xs font-black tracking-widest text-amber-300">
+                    ANSWER CHECK — 回答締切！
+                  </div>
+                  {gameState.is_practice && (
+                    <span className="rounded-full border border-fuchsia-400/70 bg-fuchsia-600/30 px-3.5 py-1 text-xs font-black text-fuchsia-200">
+                      🧪 練習問題（スコア対象外）
+                    </span>
+                  )}
                 </div>
                 <h2 className="text-gold-gradient mt-2 text-3xl font-black sm:text-4xl">
                   {gameState.correct_choice

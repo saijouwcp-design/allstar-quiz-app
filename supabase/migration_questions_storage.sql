@@ -12,14 +12,21 @@ alter table public.game_state
   add column if not exists preset_correct_answer text check (preset_correct_answer in ('A', 'B', 'C', 'D')),
   add column if not exists media_url text,
   add column if not exists media_type text not null default 'none' check (media_type in ('none', 'image', 'video')),
+  add column if not exists is_practice boolean not null default false,
   add column if not exists reveal_media_url text,
   add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
+
+alter table public.answers
+  add column if not exists is_practice boolean not null default false;
+
+create index if not exists idx_answers_practice on public.answers (is_practice);
 
 -- 2. questions テーブル作成
 create table if not exists public.questions (
   id uuid primary key default gen_random_uuid(),
   period integer not null check (period >= 1),
   question_number integer not null check (question_number >= 1),
+  is_practice boolean not null default false,
   title text not null default '',
   choice_a text not null default '',
   choice_b text not null default '',
@@ -31,15 +38,28 @@ create table if not exists public.questions (
   reveal_media_url text,
   reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video')),
   created_at timestamptz not null default now(),
-  constraint unique_period_question_number unique (period, question_number)
+  constraint unique_period_practice_question_number unique (period, is_practice, question_number)
 );
 
 alter table public.questions
+  add column if not exists is_practice boolean not null default false,
   add column if not exists reveal_media_url text,
   add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
 
+alter table public.questions
+  drop constraint if exists unique_period_question_number;
+
+do $$
+begin
+  alter table public.questions
+    add constraint unique_period_practice_question_number
+    unique (period, is_practice, question_number);
+exception
+  when duplicate_object then null;
+end $$;
+
 create index if not exists idx_questions_period_number
-  on public.questions (period, question_number);
+  on public.questions (period, is_practice, question_number);
 
 -- 3. reset_quiz_data 関数を新カラム対応に更新
 create or replace function public.reset_quiz_data(p_clear_participants boolean default false)
@@ -58,6 +78,7 @@ begin
     status = 'waiting',
     current_period = 1,
     current_question_number = 1,
+    is_practice = false,
     question_id = gen_random_uuid(),
     question_title = '',
     choice_a = '',

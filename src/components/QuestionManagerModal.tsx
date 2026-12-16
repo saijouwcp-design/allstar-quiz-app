@@ -35,6 +35,7 @@ interface FormState {
   id?: string
   period: number
   question_number: number
+  is_practice: boolean
   title: string
   choice_a: string
   choice_b: string
@@ -47,10 +48,15 @@ interface FormState {
   reveal_media_type: MediaType
 }
 
-function createEmptyForm(period: number, nextNumber: number): FormState {
+function createEmptyForm(
+  period: number,
+  nextNumber: number,
+  isPractice = false,
+): FormState {
   return {
     period,
     question_number: nextNumber,
+    is_practice: isPractice,
     title: '',
     choice_a: '',
     choice_b: '',
@@ -196,9 +202,9 @@ export function QuestionManagerModal({
   const [filterPeriod, setFilterPeriod] = useState<number | 'all'>('all')
   const [form, setForm] = useState<FormState>(() => {
     const maxNum = questions
-      .filter((q) => q.period === currentPeriod)
-      .reduce((acc, q) => Math.max(acc, q.question_number), 0)
-    return createEmptyForm(currentPeriod, maxNum + 1)
+      .filter((q) => Number(q.period) === currentPeriod && !q.is_practice)
+      .reduce((acc, q) => Math.max(acc, Number(q.question_number)), 0)
+    return createEmptyForm(currentPeriod, maxNum + 1, false)
   })
   const [saving, setSaving] = useState(false)
   const [uploadingTarget, setUploadingTarget] = useState<'question' | 'reveal' | null>(null)
@@ -214,19 +220,33 @@ export function QuestionManagerModal({
     const list =
       filterPeriod === 'all'
         ? questions
-        : questions.filter((q) => q.period === filterPeriod)
+        : questions.filter((q) => Number(q.period) === filterPeriod)
     return [...list].sort(
-      (a, b) => a.period - b.period || a.question_number - b.question_number,
+      (a, b) =>
+        a.period - b.period ||
+        (Boolean(a.is_practice) === Boolean(b.is_practice)
+          ? a.question_number - b.question_number
+          : a.is_practice
+            ? -1
+            : 1),
     )
   }, [filterPeriod, questions])
 
   if (!open) return null
 
-  const resetToNew = (targetPeriod = form.period) => {
+  const getNextNumber = (targetPeriod: number, isPractice: boolean) => {
     const maxNum = questions
-      .filter((q) => q.period === targetPeriod)
-      .reduce((acc, q) => Math.max(acc, q.question_number), 0)
-    setForm(createEmptyForm(targetPeriod, maxNum + 1))
+      .filter(
+        (q) =>
+          Number(q.period) === targetPeriod &&
+          Boolean(q.is_practice) === isPractice,
+      )
+      .reduce((acc, q) => Math.max(acc, Number(q.question_number)), 0)
+    return maxNum + 1
+  }
+
+  const resetToNew = (targetPeriod = form.period, isPractice = false) => {
+    setForm(createEmptyForm(targetPeriod, getNextNumber(targetPeriod, isPractice), isPractice))
     setFeedback(null)
   }
 
@@ -235,6 +255,7 @@ export function QuestionManagerModal({
       id: q.id,
       period: q.period,
       question_number: q.question_number,
+      is_practice: Boolean(q.is_practice),
       title: q.title,
       choice_a: q.choice_a,
       choice_b: q.choice_b,
@@ -297,6 +318,7 @@ export function QuestionManagerModal({
         id: form.id,
         period: form.period,
         question_number: form.question_number,
+        is_practice: form.is_practice,
         title: form.title,
         choice_a: form.choice_a,
         choice_b: form.choice_b,
@@ -309,10 +331,12 @@ export function QuestionManagerModal({
         reveal_media_type: form.reveal_media_url.trim() ? form.reveal_media_type : 'none',
       })
       onQuestionsChanged?.()
-      const maxNum = questions
-        .filter((q) => q.period === form.period)
-        .reduce((acc, q) => Math.max(acc, q.question_number), form.question_number)
-      setForm(createEmptyForm(form.period, form.id ? maxNum + 1 : form.question_number + 1))
+      const nextNum = form.id
+        ? getNextNumber(form.period, false)
+        : form.is_practice
+          ? 1
+          : form.question_number + 1
+      setForm(createEmptyForm(form.period, nextNum, false))
       setFeedback({ type: 'ok', text: '問題を保存しました！' })
     } catch (err) {
       setFeedback({
@@ -345,6 +369,7 @@ export function QuestionManagerModal({
       await loadQuestionToStage({
         period: q.period,
         questionNumber: q.question_number,
+        isPractice: Boolean(q.is_practice),
       })
       onQuestionLoaded?.()
       onClose()
@@ -450,9 +475,15 @@ export function QuestionManagerModal({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-amber-400/20 px-2 py-0.5 font-mono-num text-[11px] font-black text-amber-300">
-                              P{q.period}-Q{q.question_number}
-                            </span>
+                            {q.is_practice ? (
+                              <span className="rounded bg-fuchsia-500/25 px-2 py-0.5 font-mono-num text-[11px] font-black text-fuchsia-200">
+                                P{q.period}-練習{q.question_number}
+                              </span>
+                            ) : (
+                              <span className="rounded bg-amber-400/20 px-2 py-0.5 font-mono-num text-[11px] font-black text-amber-300">
+                                P{q.period}-Q{q.question_number}
+                              </span>
+                            )}
                             <span
                               className={`rounded px-2 py-0.5 text-[11px] font-bold ${
                                 q.correct_answer
@@ -551,7 +582,7 @@ export function QuestionManagerModal({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-300">
                   ピリオド番号
@@ -571,7 +602,52 @@ export function QuestionManagerModal({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-300">
-                  問題番号
+                  問題種別
+                </label>
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-700 bg-slate-900 p-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        is_practice: false,
+                        question_number: prev.id
+                          ? prev.question_number
+                          : getNextNumber(prev.period, false),
+                      }))
+                    }
+                    className={`cursor-pointer rounded-lg py-1.5 text-xs font-black transition ${
+                      !form.is_practice
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    本番
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        is_practice: true,
+                        question_number: prev.id
+                          ? prev.question_number
+                          : getNextNumber(prev.period, true),
+                      }))
+                    }
+                    className={`cursor-pointer rounded-lg py-1.5 text-xs font-black transition ${
+                      form.is_practice
+                        ? 'bg-fuchsia-500 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🧪 練習
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-300">
+                  {form.is_practice ? '練習問題番号' : '問題番号'}
                 </label>
                 <input
                   type="number"

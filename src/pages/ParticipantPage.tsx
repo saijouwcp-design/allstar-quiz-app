@@ -162,6 +162,7 @@ export function ParticipantPage() {
         period: gameState.current_period,
         questionId: gameState.question_id,
         questionNumber: gameState.current_question_number,
+        isPractice: Boolean(gameState.is_practice),
         choice,
         responseTimeMs: elapsedMs,
       })
@@ -272,6 +273,7 @@ export function ParticipantPage() {
   }
 
   const status = gameState?.status ?? 'waiting'
+  const isPractice = Boolean(gameState?.is_practice)
   const effectiveChoice = currentAnswer?.choice ?? pendingChoice
   const effectiveTimeMs = currentAnswer?.response_time_ms ?? pendingTimeMs
   const isThinking = status === 'thinking'
@@ -326,9 +328,21 @@ export function ParticipantPage() {
         {/* 1. 出題中 & 未回答: 画面いっぱいの4択ボタン */}
         {canTapButtons && (
           <div className="flex h-full flex-col gap-2.5">
-            <div className="flex shrink-0 items-center justify-between rounded-xl border border-cyan-400/40 bg-cyan-950/50 px-3.5 py-2">
-              <span className="text-xs font-black tracking-wider text-cyan-300">
-                第{gameState?.current_period}ピリオド・第{gameState?.current_question_number}問
+            <div
+              className={`flex shrink-0 items-center justify-between rounded-xl border px-3.5 py-2 ${
+                isPractice
+                  ? 'border-fuchsia-400/60 bg-fuchsia-950/60'
+                  : 'border-cyan-400/40 bg-cyan-950/50'
+              }`}
+            >
+              <span
+                className={`text-xs font-black tracking-wider ${
+                  isPractice ? 'text-fuchsia-200' : 'text-cyan-300'
+                }`}
+              >
+                {isPractice
+                  ? `🧪 第${gameState?.current_period}ピリオド・練習問題（スコア対象外）`
+                  : `第${gameState?.current_period}ピリオド・第${gameState?.current_question_number}問`}
               </span>
               <span className="animate-pulse rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-black text-white">
                 回答受付中！
@@ -372,6 +386,11 @@ export function ParticipantPage() {
                 <CheckCircle2 className="h-10 w-10 text-white" />
               </div>
 
+              {isPractice && (
+                <div className="mb-3 inline-flex items-center rounded-full border border-fuchsia-400/60 bg-fuchsia-500/20 px-3 py-1 text-xs font-black text-fuchsia-200">
+                  🧪 練習問題（スコア対象外）
+                </div>
+              )}
               <p className="text-xl font-black text-white">回答完了！</p>
               <p className="mt-2 font-mono-num text-lg font-extrabold text-amber-300">
                 （回答タイム：
@@ -410,7 +429,9 @@ export function ParticipantPage() {
                 <div className="mt-5">
                   {effectiveChoice === gameState.correct_choice ? (
                     <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-500/25 to-yellow-500/25 px-4 py-3 text-amber-200 shadow-[0_0_25px_rgba(251,191,36,0.35)]">
-                      <p className="text-lg font-black">🎉 正解！！ +1</p>
+                      <p className="text-lg font-black">
+                        {isPractice ? '🎉 正解！！（練習）' : '🎉 正解！！ +1'}
+                      </p>
                     </div>
                   ) : (
                     <div className="rounded-2xl border border-slate-700 bg-slate-900/90 px-4 py-3 text-slate-300">
@@ -424,7 +445,9 @@ export function ParticipantPage() {
               )}
 
               <p className="mt-5 text-xs font-bold text-slate-400">
-                ※ この問題はロックされました（押し直し不可）
+                {isPractice
+                  ? '※ 練習問題のためスコア・順位には加算されません'
+                  : '※ この問題はロックされました（押し直し不可）'}
               </p>
             </div>
           </div>
@@ -455,6 +478,7 @@ export function ParticipantPage() {
 
               <p className="text-xs font-extrabold tracking-widest text-cyan-300">
                 第{gameState?.current_period ?? 1}ピリオド
+                {isPractice ? ' ・ 🧪 練習問題スタンバイ' : ''}
               </p>
               <h2 className="mt-2 text-xl font-black leading-snug text-white">
                 次の問題をお待ちください...

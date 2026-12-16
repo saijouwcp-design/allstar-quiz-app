@@ -30,6 +30,7 @@ function createInitialGameState(): GameState {
     status: 'waiting',
     current_period: 1,
     current_question_number: 1,
+    is_practice: false,
     question_id: crypto.randomUUID(),
     question_title: '',
     choice_a: '',
@@ -286,37 +287,53 @@ export async function fetchQuestions(): Promise<Question[]> {
       .from('questions')
       .select('*')
       .order('period', { ascending: true })
+      .order('is_practice', { ascending: false })
       .order('question_number', { ascending: true })
     if (error) throw error
-    return (data ?? []) as Question[]
+    return ((data ?? []) as Question[]).map((q) => ({
+      ...q,
+      is_practice: Boolean(q.is_practice),
+    }))
   }
-  return [...readDemoStore().questions].sort(
-    (a, b) => a.period - b.period || a.question_number - b.question_number,
-  )
+  return [...readDemoStore().questions]
+    .map((q) => ({ ...q, is_practice: Boolean(q.is_practice) }))
+    .sort(
+      (a, b) =>
+        a.period - b.period ||
+        (a.is_practice === b.is_practice
+          ? a.question_number - b.question_number
+          : a.is_practice
+            ? -1
+            : 1),
+    )
 }
 
 export async function fetchQuestionByPeriodAndNumber(
   period: number,
   questionNumber: number,
+  isPractice = false,
 ): Promise<Question | null> {
   const safePeriod = Math.max(1, Math.round(Number(period) || 1))
   const safeNumber = Math.max(1, Math.round(Number(questionNumber) || 1))
+  const safePractice = Boolean(isPractice)
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('questions')
       .select('*')
       .eq('period', safePeriod)
+      .eq('is_practice', safePractice)
       .eq('question_number', safeNumber)
       .maybeSingle()
     if (error) throw error
-    return data as Question | null
+    return data ? { ...(data as Question), is_practice: Boolean((data as Question).is_practice) } : null
   }
   const store = readDemoStore()
   return (
     store.questions.find(
       (q) =>
         Number(q.period) === safePeriod &&
+        Boolean(q.is_practice) === safePractice &&
         Number(q.question_number) === safeNumber,
     ) ?? null
   )
@@ -326,6 +343,7 @@ export async function upsertQuestion(input: {
   id?: string
   period: number
   question_number: number
+  is_practice: boolean
   title: string
   choice_a: string
   choice_b: string
@@ -340,6 +358,7 @@ export async function upsertQuestion(input: {
   const payload = {
     period: Math.max(1, Math.round(input.period)),
     question_number: Math.max(1, Math.round(input.question_number)),
+    is_practice: Boolean(input.is_practice),
     title: input.title.trim(),
     choice_a: input.choice_a.trim(),
     choice_b: input.choice_b.trim(),
@@ -357,7 +376,7 @@ export async function upsertQuestion(input: {
       ? supabase.from('questions').update(payload).eq('id', input.id).select().single()
       : supabase
           .from('questions')
-          .upsert(payload, { onConflict: 'period,question_number' })
+          .upsert(payload, { onConflict: 'period,is_practice,question_number' })
           .select()
           .single()
     const { data, error } = await query
@@ -371,7 +390,10 @@ export async function upsertQuestion(input: {
   let saved: Question
   const byIdIdx = input.id ? store.questions.findIndex((q) => q.id === input.id) : -1
   const byNumIdx = store.questions.findIndex(
-    (q) => q.period === payload.period && q.question_number === payload.question_number,
+    (q) =>
+      Number(q.period) === payload.period &&
+      Boolean(q.is_practice) === payload.is_practice &&
+      Number(q.question_number) === payload.question_number,
   )
 
   if (byIdIdx >= 0) {
@@ -582,12 +604,17 @@ export async function fetchParticipantPeriodCorrectCount(
       .eq('participant_id', participantId)
       .eq('period', period)
       .eq('is_correct', true)
+      .eq('is_practice', false)
     if (error) throw error
     return count ?? 0
   }
   const store = readDemoStore()
   return store.answers.filter(
-    (a) => a.participant_id === participantId && a.period === period && a.is_correct === true,
+    (a) =>
+      a.participant_id === participantId &&
+      a.period === period &&
+      a.is_correct === true &&
+      !a.is_practice,
   ).length
 }
 
@@ -596,10 +623,12 @@ export async function submitAnswer(params: {
   period: number
   questionId: string
   questionNumber: number
+  isPractice?: boolean
   choice: Choice
   responseTimeMs: number
 }): Promise<Answer> {
   const safeTime = Math.max(1, Math.min(600000, Math.round(params.responseTimeMs)))
+  const safePractice = Boolean(params.isPractice)
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
@@ -609,6 +638,7 @@ export async function submitAnswer(params: {
         period: params.period,
         question_id: params.questionId,
         question_number: params.questionNumber,
+        is_practice: safePractice,
         choice: params.choice,
         response_time_ms: safeTime,
       })
@@ -647,6 +677,7 @@ export async function submitAnswer(params: {
     period: params.period,
     question_id: params.questionId,
     question_number: params.questionNumber,
+    is_practice: safePractice,
     choice: params.choice,
     response_time_ms: safeTime,
     is_correct: null,
@@ -731,6 +762,7 @@ export async function setWaitingState(options?: {
         status: 'waiting',
         correct_choice: null,
         thinking_started_at: null,
+        is_practice: false,
         question_title: '',
         choice_a: '',
         choice_b: '',
@@ -759,6 +791,7 @@ export async function setWaitingState(options?: {
 async function resolveQuestionStagePatch(params: {
   period: number
   questionNumber: number
+  isPractice?: boolean
   manualTitle?: string
   fallbackPreset?: Question | null
   currentState?: GameState
@@ -767,6 +800,7 @@ async function resolveQuestionStagePatch(params: {
     GameState,
     | 'current_period'
     | 'current_question_number'
+    | 'is_practice'
     | 'question_id'
     | 'question_title'
     | 'choice_a'
@@ -785,20 +819,22 @@ async function resolveQuestionStagePatch(params: {
   const current = params.currentState ?? (await fetchGameState())
   const safePeriod = Math.max(1, Math.round(Number(params.period) || 1))
   const safeNum = Math.max(1, Math.round(Number(params.questionNumber) || 1))
+  const safePractice = Boolean(params.isPractice)
 
   let preset: Question | null = null
   let lookupFailed = false
   try {
-    preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum)
+    preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum, safePractice)
   } catch (err) {
     lookupFailed = true
     console.warn(
-      `[Quiz] P${safePeriod}-Q${safeNum} の事前登録問題取得に失敗したためフォールバックします:`,
+      `[Quiz] P${safePeriod}-${safePractice ? '練習' : 'Q'}${safeNum} の事前登録問題取得に失敗したためフォールバックします:`,
       err,
     )
     if (
       params.fallbackPreset &&
       Number(params.fallbackPreset.period) === safePeriod &&
+      Boolean(params.fallbackPreset.is_practice) === safePractice &&
       Number(params.fallbackPreset.question_number) === safeNum
     ) {
       preset = params.fallbackPreset
@@ -807,20 +843,26 @@ async function resolveQuestionStagePatch(params: {
 
   if (!preset && !lookupFailed && params.fallbackPreset) {
     const fb = params.fallbackPreset
-    if (Number(fb.period) === safePeriod && Number(fb.question_number) === safeNum) {
+    if (
+      Number(fb.period) === safePeriod &&
+      Boolean(fb.is_practice) === safePractice &&
+      Number(fb.question_number) === safeNum
+    ) {
       preset = fb
     }
   }
 
   const numberChanged =
     safeNum !== Number(current.current_question_number) ||
-    safePeriod !== Number(current.current_period)
+    safePeriod !== Number(current.current_period) ||
+    safePractice !== Boolean(current.is_practice)
   const manualTitle = (params.manualTitle ?? '').trim()
 
   const patch = preset
     ? {
         current_period: safePeriod,
         current_question_number: safeNum,
+        is_practice: safePractice,
         question_id: crypto.randomUUID(),
         question_title: manualTitle || preset.title || '',
         choice_a: preset.choice_a ?? '',
@@ -836,6 +878,7 @@ async function resolveQuestionStagePatch(params: {
     : {
         current_period: safePeriod,
         current_question_number: safeNum,
+        is_practice: safePractice,
         question_id: crypto.randomUUID(),
         question_title: manualTitle || (numberChanged ? '' : current.question_title),
         choice_a: numberChanged ? '' : current.choice_a,
@@ -856,10 +899,12 @@ async function resolveQuestionStagePatch(params: {
 export async function loadQuestionToStage(params: {
   period: number
   questionNumber: number
+  isPractice?: boolean
 }): Promise<{ gameState: GameState; loadedQuestion: Question | null }> {
   const { patch, loadedQuestion } = await resolveQuestionStagePatch({
     period: params.period,
     questionNumber: params.questionNumber,
+    isPractice: params.isPractice,
   })
 
   const nextState = await patchGameState(
@@ -875,15 +920,23 @@ export async function loadQuestionToStage(params: {
   return { gameState: nextState, loadedQuestion }
 }
 
-/** 次の問題準備 (+1) ＆ DB登録問題自動読込 */
+/** 次の問題準備 (+1) ＆ DB登録問題自動読込（練習問題中なら本番第1問へ進む） */
 export async function prepareNextQuestion(): Promise<{
   gameState: GameState
   loadedQuestion: Question | null
 }> {
   const current = await fetchGameState()
+  if (current.is_practice) {
+    return loadQuestionToStage({
+      period: Number(current.current_period),
+      questionNumber: 1,
+      isPractice: false,
+    })
+  }
   return loadQuestionToStage({
     period: Number(current.current_period),
     questionNumber: Number(current.current_question_number) + 1,
+    isPractice: false,
   })
 }
 
@@ -891,6 +944,7 @@ export async function startThinkingTime(options: {
   durationSec: number
   period?: number
   questionNumber: number
+  isPractice?: boolean
   questionTitle: string
   fallbackPreset?: Question | null
 }): Promise<{
@@ -909,6 +963,7 @@ export async function startThinkingTime(options: {
   const { patch, loadedQuestion, lookupFailed } = await resolveQuestionStagePatch({
     period: targetPeriod,
     questionNumber: options.questionNumber,
+    isPractice: options.isPractice,
     manualTitle: options.questionTitle,
     fallbackPreset: options.fallbackPreset,
     currentState: current,
@@ -1035,6 +1090,7 @@ export async function advanceToNextPeriod(): Promise<GameState> {
   const { gameState } = await loadQuestionToStage({
     period: nextPeriod,
     questionNumber: 1,
+    isPractice: false,
   })
   return gameState
 }
@@ -1067,6 +1123,7 @@ export async function resetQuizAll(clearParticipants: boolean): Promise<GameStat
           status: 'waiting',
           current_period: 1,
           current_question_number: 1,
+          is_practice: false,
           question_id: crypto.randomUUID(),
           question_title: '',
           choice_a: '',

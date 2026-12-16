@@ -15,6 +15,7 @@ export interface Question {
   id: string
   period: number
   question_number: number
+  is_practice: boolean
   title: string
   choice_a: string
   choice_b: string
@@ -34,6 +35,7 @@ export interface GameState {
   status: GameStatus
   current_period: number
   current_question_number: number
+  is_practice: boolean
   question_id: string
   question_title: string
   choice_a: string
@@ -65,6 +67,7 @@ export interface Answer {
   period: number
   question_id: string
   question_number: number
+  is_practice: boolean
   choice: Choice
   response_time_ms: number
   is_correct: boolean | null

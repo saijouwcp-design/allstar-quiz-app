@@ -71,10 +71,11 @@ export function computeRankings(
   answers: Answer[],
   period?: number,
 ): RankingEntry[] {
+  const productionAnswers = answers.filter((a) => !a.is_practice)
   const filteredAnswers =
     typeof period === 'number'
-      ? answers.filter((a) => a.period === period)
-      : answers
+      ? productionAnswers.filter((a) => a.period === period)
+      : productionAnswers
 
   const byParticipant = new Map<
     string,

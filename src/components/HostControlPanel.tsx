@@ -82,6 +82,7 @@ export function HostControlPanel({
   const [questionNumberInput, setQuestionNumberInput] = useState(
     String(gameState.current_question_number),
   )
+  const [isPracticeMode, setIsPracticeMode] = useState(Boolean(gameState.is_practice))
   const [questionTitle, setQuestionTitle] = useState(gameState.question_title)
   const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false)
   const [eventTitleInput, setEventTitleInput] = useState(gameState.event_title)
@@ -106,24 +107,39 @@ export function HostControlPanel({
   useEffect(() => {
     setDurationSec(gameState.thinking_duration_sec)
     setQuestionNumberInput(String(gameState.current_question_number))
+    setIsPracticeMode(Boolean(gameState.is_practice))
     setQuestionTitle(gameState.question_title)
     setIsTitleManuallyEdited(false)
     setEventTitleInput(gameState.event_title)
   }, [
     gameState.current_question_number,
     gameState.event_title,
+    gameState.is_practice,
     gameState.question_title,
     gameState.thinking_duration_sec,
   ])
+
+  const practiceQuestionsInPeriod = useMemo(
+    () =>
+      questions
+        .filter(
+          (q) =>
+            Number(q.period) === Number(gameState.current_period) &&
+            Boolean(q.is_practice),
+        )
+        .sort((a, b) => a.question_number - b.question_number),
+    [gameState.current_period, questions],
+  )
 
   const matchedPresetQuestion = useMemo(
     () =>
       questions.find(
         (q) =>
           Number(q.period) === Number(gameState.current_period) &&
+          Boolean(q.is_practice) === isPracticeMode &&
           Number(q.question_number) === parsedQuestionNumber,
       ) ?? null,
-    [gameState.current_period, parsedQuestionNumber, questions],
+    [gameState.current_period, isPracticeMode, parsedQuestionNumber, questions],
   )
 
   const currentAnswersCount = useMemo(
@@ -158,16 +174,56 @@ export function HostControlPanel({
   const handlePrepareNext = () => {
     void runAction(async () => {
       const { gameState: next, loadedQuestion } = await prepareNextQuestion()
+      const label = next.is_practice
+        ? `練習${next.current_question_number}`
+        : `Q${next.current_question_number}`
       if (loadedQuestion) {
         setInfoMessage(
-          `P${next.current_period}-Q${next.current_question_number} の登録問題を自動読込しました`,
+          `P${next.current_period}-${label} の登録問題を自動読込しました`,
         )
       } else {
         setInfoMessage(
-          `P${next.current_period}-Q${next.current_question_number} に移動しました（登録問題なし・フリー出題）`,
+          `P${next.current_period}-${label} に移動しました（登録問題なし・フリー出題）`,
         )
       }
     })
+  }
+
+  const handleLoadPracticeQuestion = (qNumber: number) => {
+    void runAction(async () => {
+      const { gameState: next, loadedQuestion } = await loadQuestionToStage({
+        period: Number(gameState.current_period),
+        questionNumber: qNumber,
+        isPractice: true,
+      })
+      setIsTitleManuallyEdited(false)
+      if (loadedQuestion) {
+        setInfoMessage(
+          `P${next.current_period}-練習${next.current_question_number}「${loadedQuestion.title}」を準備しました（スコア対象外）`,
+        )
+      } else {
+        setInfoMessage(
+          `P${next.current_period}-練習${next.current_question_number} の登録問題が見つかりません`,
+        )
+      }
+    })
+  }
+
+  const handleTogglePracticeMode = (nextPractice: boolean) => {
+    setIsPracticeMode(nextPractice)
+    const nextNum = nextPractice ? 1 : parsedQuestionNumber
+    if (nextPractice) {
+      setQuestionNumberInput('1')
+    }
+    const nextPreset = questions.find(
+      (q) =>
+        Number(q.period) === Number(gameState.current_period) &&
+        Boolean(q.is_practice) === nextPractice &&
+        Number(q.question_number) === nextNum,
+    )
+    if (!isTitleManuallyEdited) {
+      setQuestionTitle(nextPreset ? nextPreset.title : '')
+    }
   }
 
   const handleQuestionNumberInputChange = (rawValue: string) => {
@@ -178,6 +234,7 @@ export function HostControlPanel({
     const nextPreset = questions.find(
       (q) =>
         Number(q.period) === Number(gameState.current_period) &&
+        Boolean(q.is_practice) === isPracticeMode &&
         Number(q.question_number) === safe,
     )
     if (!isTitleManuallyEdited) {
@@ -190,18 +247,22 @@ export function HostControlPanel({
       const { gameState: next, loadedQuestion } = await loadQuestionToStage({
         period: Number(gameState.current_period),
         questionNumber: parsedQuestionNumber,
+        isPractice: isPracticeMode,
       })
       setIsTitleManuallyEdited(false)
+      const label = next.is_practice
+        ? `練習${next.current_question_number}`
+        : `Q${next.current_question_number}`
       if (loadedQuestion) {
         setInfoMessage(
-          `P${next.current_period}-Q${next.current_question_number}「${loadedQuestion.title}」を読み込みました`,
+          `P${next.current_period}-${label}「${loadedQuestion.title}」を読み込みました`,
         )
       } else {
         console.info(
-          `[Quiz] P${next.current_period}-Q${next.current_question_number} には登録済み問題がありません。`,
+          `[Quiz] P${next.current_period}-${label} には登録済み問題がありません。`,
         )
         setInfoMessage(
-          `P${next.current_period}-Q${next.current_question_number} には登録問題がありません`,
+          `P${next.current_period}-${label} には登録問題がありません`,
         )
       }
     })
@@ -214,24 +275,28 @@ export function HostControlPanel({
         durationSec,
         period: Number(gameState.current_period),
         questionNumber: parsedQuestionNumber,
+        isPractice: isPracticeMode,
         questionTitle:
           manualOverrideTitle || (!matchedPresetQuestion ? questionTitle.trim() : ''),
         fallbackPreset: matchedPresetQuestion,
       })
       setIsTitleManuallyEdited(false)
+      const label = next.is_practice
+        ? `練習${next.current_question_number}`
+        : `Q${next.current_question_number}`
 
       if (loadedQuestion) {
         setInfoMessage(
-          `P${next.current_period}-Q${next.current_question_number}「${loadedQuestion.title}」を読み込んで開始しました`,
+          `P${next.current_period}-${label}「${loadedQuestion.title}」を読み込んで開始しました`,
         )
       } else {
         console.info(
-          `[Quiz] P${next.current_period}-Q${next.current_question_number} の登録問題が見つかりませんでした（自由出題で開始）。`,
+          `[Quiz] P${next.current_period}-${label} の登録問題が見つかりませんでした（自由出題で開始）。`,
         )
         setInfoMessage(
           lookupFailed
-            ? `P${next.current_period}-Q${next.current_question_number} の取得に失敗したため自由出題で開始しました`
-            : `P${next.current_period}-Q${next.current_question_number} に登録問題が見つかりませんでした（自由出題で開始）`,
+            ? `P${next.current_period}-${label} の取得に失敗したため自由出題で開始しました`
+            : `P${next.current_period}-${label} に登録問題が見つかりませんでした（自由出題で開始）`,
         )
       }
     })
@@ -350,7 +415,10 @@ export function HostControlPanel({
                 運営コントロール
               </p>
               <p className="mt-0.5 text-xs font-black text-white">
-                第{gameState.current_period}ピリオド / 第{gameState.current_question_number}問
+                第{gameState.current_period}ピリオド /{' '}
+                {gameState.is_practice
+                  ? `🧪 練習${gameState.current_question_number}`
+                  : `第${gameState.current_question_number}問`}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -458,9 +526,24 @@ export function HostControlPanel({
               onClick={handlePrepareNext}
               className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-amber-400/60 bg-amber-500/20 py-2.5 text-xs font-black text-amber-200 transition hover:bg-amber-500/30"
             >
-              次の問題準備 (+1)
+              {gameState.is_practice ? '本番 第1問へ進む' : '次の問題準備 (+1)'}
             </button>
           </div>
+          {practiceQuestionsInPeriod.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {practiceQuestionsInPeriod.map((pq) => (
+                <button
+                  key={pq.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleLoadPracticeQuestion(pq.question_number)}
+                  className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 py-2 text-[11px] font-black text-fuchsia-200 transition hover:bg-fuchsia-500/35"
+                >
+                  🧪 練習{pq.question_number}を準備
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -516,6 +599,31 @@ export function HostControlPanel({
             <span className="font-mono-num text-xs font-black text-amber-300">
               回答: {currentAnswersCount}/{participants.length}人
             </span>
+          </div>
+
+          <div className="mb-2.5 grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
+            <button
+              type="button"
+              onClick={() => handleTogglePracticeMode(false)}
+              className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-black transition ${
+                !isPracticeMode
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              本番問題（スコア加算）
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTogglePracticeMode(true)}
+              className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-black transition ${
+                isPracticeMode
+                  ? 'bg-fuchsia-500 text-white shadow-[0_0_15px_rgba(217,70,239,0.4)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              🧪 練習問題（スコア対象外）
+            </button>
           </div>
 
           <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
@@ -594,23 +702,35 @@ export function HostControlPanel({
           <div
             className={`mb-2.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold ${
               matchedPresetQuestion
-                ? 'border-emerald-400/40 bg-emerald-950/50 text-emerald-200'
+                ? isPracticeMode
+                  ? 'border-fuchsia-400/50 bg-fuchsia-950/50 text-fuchsia-200'
+                  : 'border-emerald-400/40 bg-emerald-950/50 text-emerald-200'
                 : 'border-slate-800 bg-slate-950/70 text-slate-400'
             }`}
           >
             {matchedPresetQuestion
-              ? `📋 P${gameState.current_period}-Q${parsedQuestionNumber} 登録済み問題を使用：「${matchedPresetQuestion.title}」`
-              : `P${gameState.current_period}-Q${parsedQuestionNumber} は問題リスト未登録（自由出題）`}
+              ? `📋 P${gameState.current_period}-${
+                  isPracticeMode ? `練習${parsedQuestionNumber}` : `Q${parsedQuestionNumber}`
+                } 登録済み問題を使用：「${matchedPresetQuestion.title}」`
+              : `P${gameState.current_period}-${
+                  isPracticeMode ? `練習${parsedQuestionNumber}` : `Q${parsedQuestionNumber}`
+                } は問題リスト未登録（${isPracticeMode ? '自由練習出題' : '自由出題'}）`}
           </div>
 
           <button
             type="button"
             disabled={busy}
             onClick={handleStartThinking}
-            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-600 py-3 text-sm font-black text-slate-950 shadow-[0_0_24px_rgba(0,229,255,0.4)] transition hover:brightness-110 active:scale-[0.98]"
+            className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-black shadow-[0_0_24px_rgba(0,229,255,0.4)] transition hover:brightness-110 active:scale-[0.98] ${
+              isPracticeMode
+                ? 'bg-gradient-to-r from-fuchsia-500 to-purple-600 text-white'
+                : 'bg-gradient-to-r from-cyan-400 to-blue-600 text-slate-950'
+            }`}
           >
             <Play className="h-4 w-4 fill-current" />
-            シンキングタイム開始！（{durationSec}秒）
+            {isPracticeMode
+              ? `🧪 練習問題を開始！（${durationSec}秒・集計外）`
+              : `シンキングタイム開始！（${durationSec}秒）`}
           </button>
         </div>
 

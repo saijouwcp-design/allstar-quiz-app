@@ -113,7 +113,11 @@ export function AdminPage() {
           {gameState.question_title && (
             <div className="rounded-2xl border border-amber-400/30 bg-slate-950/90 p-4">
               <p className="text-[11px] font-bold text-amber-300">
-                現在ステージに読込中の問題（P{gameState.current_period}-Q{gameState.current_question_number}）
+                現在ステージに読込中の問題（P{gameState.current_period}-
+                {gameState.is_practice
+                  ? `練習${gameState.current_question_number}`
+                  : `Q${gameState.current_question_number}`}
+                ）
               </p>
               <p className="mt-1 text-sm font-black text-white">
                 {gameState.question_title}
