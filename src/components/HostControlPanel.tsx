@@ -79,8 +79,11 @@ export function HostControlPanel({
   compact = false,
 }: HostControlPanelProps) {
   const [durationSec, setDurationSec] = useState(gameState.thinking_duration_sec)
-  const [questionNumber, setQuestionNumber] = useState(gameState.current_question_number)
+  const [questionNumberInput, setQuestionNumberInput] = useState(
+    String(gameState.current_question_number),
+  )
   const [questionTitle, setQuestionTitle] = useState(gameState.question_title)
+  const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false)
   const [eventTitleInput, setEventTitleInput] = useState(gameState.event_title)
   const [busy, setBusy] = useState(false)
   const [drumrolling, setDrumrolling] = useState(false)
@@ -95,10 +98,16 @@ export function HostControlPanel({
   const [connectingSupabase, setConnectingSupabase] = useState(false)
   const [supabaseConnectError, setSupabaseConnectError] = useState<string | null>(null)
 
+  const parsedQuestionNumber = useMemo(() => {
+    const n = Number(questionNumberInput)
+    return Number.isFinite(n) && n >= 1 ? Math.round(n) : 1
+  }, [questionNumberInput])
+
   useEffect(() => {
     setDurationSec(gameState.thinking_duration_sec)
-    setQuestionNumber(gameState.current_question_number)
+    setQuestionNumberInput(String(gameState.current_question_number))
     setQuestionTitle(gameState.question_title)
+    setIsTitleManuallyEdited(false)
     setEventTitleInput(gameState.event_title)
   }, [
     gameState.current_question_number,
@@ -111,10 +120,10 @@ export function HostControlPanel({
     () =>
       questions.find(
         (q) =>
-          q.period === gameState.current_period &&
-          q.question_number === questionNumber,
+          Number(q.period) === Number(gameState.current_period) &&
+          Number(q.question_number) === parsedQuestionNumber,
       ) ?? null,
-    [gameState.current_period, questionNumber, questions],
+    [gameState.current_period, parsedQuestionNumber, questions],
   )
 
   const currentAnswersCount = useMemo(
@@ -161,32 +170,68 @@ export function HostControlPanel({
     })
   }
 
-  const handleQuestionNumberChange = (nextNum: number) => {
-    const safe = Math.max(1, nextNum)
-    setQuestionNumber(safe)
+  const handleQuestionNumberInputChange = (rawValue: string) => {
+    setQuestionNumberInput(rawValue)
+    const parsed = Number(rawValue)
+    if (!Number.isFinite(parsed) || parsed < 1) return
+    const safe = Math.round(parsed)
     const nextPreset = questions.find(
-      (q) => q.period === gameState.current_period && q.question_number === safe,
+      (q) =>
+        Number(q.period) === Number(gameState.current_period) &&
+        Number(q.question_number) === safe,
     )
-    if (nextPreset) {
-      setQuestionTitle(nextPreset.title)
-    } else if (questionTitle === gameState.question_title) {
-      setQuestionTitle('')
+    if (!isTitleManuallyEdited) {
+      setQuestionTitle(nextPreset ? nextPreset.title : '')
     }
   }
 
   const handleLoadSpecific = () => {
     void runAction(async () => {
       const { gameState: next, loadedQuestion } = await loadQuestionToStage({
-        period: gameState.current_period,
-        questionNumber,
+        period: Number(gameState.current_period),
+        questionNumber: parsedQuestionNumber,
       })
+      setIsTitleManuallyEdited(false)
       if (loadedQuestion) {
         setInfoMessage(
-          `P${next.current_period}-Q${next.current_question_number} を読み込みました`,
+          `P${next.current_period}-Q${next.current_question_number}「${loadedQuestion.title}」を読み込みました`,
         )
       } else {
+        console.info(
+          `[Quiz] P${next.current_period}-Q${next.current_question_number} には登録済み問題がありません。`,
+        )
         setInfoMessage(
           `P${next.current_period}-Q${next.current_question_number} には登録問題がありません`,
+        )
+      }
+    })
+  }
+
+  const handleStartThinking = () => {
+    const manualOverrideTitle = isTitleManuallyEdited ? questionTitle.trim() : ''
+    void runAction(async () => {
+      const { gameState: next, loadedQuestion, lookupFailed } = await startThinkingTime({
+        durationSec,
+        period: Number(gameState.current_period),
+        questionNumber: parsedQuestionNumber,
+        questionTitle:
+          manualOverrideTitle || (!matchedPresetQuestion ? questionTitle.trim() : ''),
+        fallbackPreset: matchedPresetQuestion,
+      })
+      setIsTitleManuallyEdited(false)
+
+      if (loadedQuestion) {
+        setInfoMessage(
+          `P${next.current_period}-Q${next.current_question_number}「${loadedQuestion.title}」を読み込んで開始しました`,
+        )
+      } else {
+        console.info(
+          `[Quiz] P${next.current_period}-Q${next.current_question_number} の登録問題が見つかりませんでした（自由出題で開始）。`,
+        )
+        setInfoMessage(
+          lookupFailed
+            ? `P${next.current_period}-Q${next.current_question_number} の取得に失敗したため自由出題で開始しました`
+            : `P${next.current_period}-Q${next.current_question_number} に登録問題が見つかりませんでした（自由出題で開始）`,
         )
       }
     })
@@ -506,8 +551,9 @@ export function HostControlPanel({
                 <input
                   type="number"
                   min={1}
-                  value={questionNumber}
-                  onChange={(e) => handleQuestionNumberChange(Number(e.target.value) || 1)}
+                  value={questionNumberInput}
+                  onChange={(e) => handleQuestionNumberInputChange(e.target.value)}
+                  onBlur={() => setQuestionNumberInput(String(parsedQuestionNumber))}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-center font-mono-num text-xs font-bold text-white outline-none focus:border-cyan-400"
                 />
                 <button
@@ -532,7 +578,14 @@ export function HostControlPanel({
                     : '例：代表の好きな食べ物は？'
                 }
                 value={questionTitle}
-                onChange={(e) => setQuestionTitle(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setQuestionTitle(val)
+                  setIsTitleManuallyEdited(
+                    val.trim().length > 0 &&
+                      val !== (matchedPresetQuestion?.title ?? ''),
+                  )
+                }}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
               />
             </div>
@@ -546,22 +599,14 @@ export function HostControlPanel({
             }`}
           >
             {matchedPresetQuestion
-              ? `📋 P${gameState.current_period}-Q${questionNumber} 登録済み問題を使用：「${matchedPresetQuestion.title}」`
-              : `P${gameState.current_period}-Q${questionNumber} は問題リスト未登録（自由出題）`}
+              ? `📋 P${gameState.current_period}-Q${parsedQuestionNumber} 登録済み問題を使用：「${matchedPresetQuestion.title}」`
+              : `P${gameState.current_period}-Q${parsedQuestionNumber} は問題リスト未登録（自由出題）`}
           </div>
 
           <button
             type="button"
             disabled={busy}
-            onClick={() =>
-              void runAction(() =>
-                startThinkingTime({
-                  durationSec,
-                  questionNumber,
-                  questionTitle,
-                }),
-              )
-            }
+            onClick={handleStartThinking}
             className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-600 py-3 text-sm font-black text-slate-950 shadow-[0_0_24px_rgba(0,229,255,0.4)] transition hover:brightness-110 active:scale-[0.98]"
           >
             <Play className="h-4 w-4 fill-current" />

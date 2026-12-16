@@ -227,12 +227,15 @@ export async function fetchQuestionByPeriodAndNumber(
   period: number,
   questionNumber: number,
 ): Promise<Question | null> {
+  const safePeriod = Math.max(1, Math.round(Number(period) || 1))
+  const safeNumber = Math.max(1, Math.round(Number(questionNumber) || 1))
+
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('questions')
       .select('*')
-      .eq('period', period)
-      .eq('question_number', questionNumber)
+      .eq('period', safePeriod)
+      .eq('question_number', safeNumber)
       .maybeSingle()
     if (error) throw error
     return data as Question | null
@@ -240,7 +243,9 @@ export async function fetchQuestionByPeriodAndNumber(
   const store = readDemoStore()
   return (
     store.questions.find(
-      (q) => q.period === period && q.question_number === questionNumber,
+      (q) =>
+        Number(q.period) === safePeriod &&
+        Number(q.question_number) === safeNumber,
     ) ?? null
   )
 }
@@ -665,13 +670,14 @@ export async function loadQuestionToStage(params: {
   period: number
   questionNumber: number
 }): Promise<{ gameState: GameState; loadedQuestion: Question | null }> {
-  const safeNum = Math.max(1, Math.round(params.questionNumber))
-  const preset = await fetchQuestionByPeriodAndNumber(params.period, safeNum)
+  const safePeriod = Math.max(1, Math.round(Number(params.period) || 1))
+  const safeNum = Math.max(1, Math.round(Number(params.questionNumber) || 1))
+  const preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum)
 
   const nextState = await patchGameState(
     {
       status: 'waiting',
-      current_period: params.period,
+      current_period: safePeriod,
       current_question_number: safeNum,
       question_id: crypto.randomUUID(),
       question_title: preset?.title ?? '',
@@ -698,34 +704,64 @@ export async function prepareNextQuestion(): Promise<{
 }> {
   const current = await fetchGameState()
   return loadQuestionToStage({
-    period: current.current_period,
-    questionNumber: current.current_question_number + 1,
+    period: Number(current.current_period),
+    questionNumber: Number(current.current_question_number) + 1,
   })
 }
 
 export async function startThinkingTime(options: {
   durationSec: number
+  period?: number
   questionNumber: number
   questionTitle: string
-}): Promise<GameState> {
+  fallbackPreset?: Question | null
+}): Promise<{
+  gameState: GameState
+  loadedQuestion: Question | null
+  lookupFailed: boolean
+}> {
   const current = await fetchGameState()
   const questionId = crypto.randomUUID()
   const nowIso = new Date().toISOString()
-  const safeNum = Math.max(1, Math.round(options.questionNumber))
-
-  // 問題リスト（questionsテーブル）から該当ピリオド・問題番号を常に確認して反映する
-  const preset = await fetchQuestionByPeriodAndNumber(
-    current.current_period,
-    safeNum,
+  const safePeriod = Math.max(
+    1,
+    Math.round(Number(options.period ?? current.current_period) || 1),
   )
-  const numberChanged = safeNum !== current.current_question_number
+  const safeNum = Math.max(1, Math.round(Number(options.questionNumber) || 1))
 
-  return patchGameState(
+  // 問題リスト（questionsテーブル）から該当ピリオド・問題番号を常に自動取得して反映する
+  let preset: Question | null = null
+  let lookupFailed = false
+  try {
+    preset = await fetchQuestionByPeriodAndNumber(safePeriod, safeNum)
+  } catch (err) {
+    lookupFailed = true
+    console.warn(
+      `[Quiz] P${safePeriod}-Q${safeNum} の事前登録問題取得に失敗したためフォールバックします:`,
+      err,
+    )
+    preset = options.fallbackPreset ?? null
+  }
+
+  if (!preset && !lookupFailed && options.fallbackPreset) {
+    const fb = options.fallbackPreset
+    if (Number(fb.period) === safePeriod && Number(fb.question_number) === safeNum) {
+      preset = fb
+    }
+  }
+
+  const numberChanged =
+    safeNum !== Number(current.current_question_number) ||
+    safePeriod !== Number(current.current_period)
+  const manualTitle = options.questionTitle.trim()
+
+  const nextState = await patchGameState(
     {
       status: 'thinking',
       question_id: questionId,
+      current_period: safePeriod,
       current_question_number: safeNum,
-      question_title: options.questionTitle.trim() || preset?.title || '',
+      question_title: manualTitle || preset?.title || '',
       choice_a: preset ? preset.choice_a : numberChanged ? '' : current.choice_a,
       choice_b: preset ? preset.choice_b : numberChanged ? '' : current.choice_b,
       choice_c: preset ? preset.choice_c : numberChanged ? '' : current.choice_c,
@@ -737,13 +773,15 @@ export async function startThinkingTime(options: {
           : current.preset_correct_answer,
       media_url: preset ? preset.media_url : numberChanged ? null : current.media_url,
       media_type: preset ? preset.media_type : numberChanged ? 'none' : current.media_type,
-      thinking_duration_sec: Math.max(3, Math.min(120, options.durationSec)),
+      thinking_duration_sec: Math.max(3, Math.min(120, Math.round(Number(options.durationSec) || 10))),
       thinking_started_at: nowIso,
       correct_choice: null,
       revealed_rank: 11,
     },
     'question_start',
   )
+
+  return { gameState: nextState, loadedQuestion: preset, lookupFailed }
 }
 
 export async function closeThinkingToAnswerCheck(): Promise<GameState> {
