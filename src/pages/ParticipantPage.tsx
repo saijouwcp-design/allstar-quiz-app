@@ -277,7 +277,12 @@ export function ParticipantPage() {
   const effectiveChoice = currentAnswer?.choice ?? pendingChoice
   const effectiveTimeMs = currentAnswer?.response_time_ms ?? pendingTimeMs
   const isThinking = status === 'thinking'
-  const isAnswerCheck = status === 'answer_check'
+  const isClosed = status === 'closed'
+  const isAnswerCheck = status === 'answercheck' || status === 'answer_check'
+  const isReveal = status === 'reveal'
+  const showAnswerResult =
+    (isReveal || (status === 'answer_check' && Boolean(gameState?.correct_choice))) &&
+    Boolean(gameState?.correct_choice)
   const canTapButtons = isThinking && !effectiveChoice
 
   return (
@@ -378,8 +383,8 @@ export function ParticipantPage() {
           </div>
         )}
 
-        {/* 2. 回答完了ロック画面（シンキングタイム中 or 正解発表中） */}
-        {!canTapButtons && (isThinking || isAnswerCheck) && effectiveChoice && (
+        {/* 2. 回答完了ロック画面（シンキングタイム中・締切後・アンサーチェック・正解発表） */}
+        {!canTapButtons && (isThinking || isClosed || isAnswerCheck || isReveal) && effectiveChoice && (
           <div className="flex flex-1 flex-col items-center justify-center px-3">
             <div className="w-full max-w-sm rounded-3xl border-2 border-amber-400/50 bg-slate-950/90 p-7 text-center shadow-[0_0_50px_rgba(251,191,36,0.2)]">
               <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg">
@@ -425,7 +430,7 @@ export function ParticipantPage() {
               )}
 
               {/* 正解発表結果 */}
-              {isAnswerCheck && gameState?.correct_choice && (
+              {showAnswerResult && gameState?.correct_choice && (
                 <div className="mt-5">
                   {effectiveChoice === gameState.correct_choice ? (
                     <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-500/25 to-yellow-500/25 px-4 py-3 text-amber-200 shadow-[0_0_25px_rgba(251,191,36,0.35)]">
@@ -453,23 +458,25 @@ export function ParticipantPage() {
           </div>
         )}
 
-        {/* 3. タイムアップ未回答（アンサーチェック中） */}
-        {!canTapButtons && isAnswerCheck && !effectiveChoice && (
+        {/* 3. タイムアップ未回答（締切・アンサーチェック・正解発表） */}
+        {!canTapButtons && (isClosed || isAnswerCheck || isReveal) && !effectiveChoice && (
           <div className="flex flex-1 flex-col items-center justify-center px-3">
             <div className="w-full max-w-sm rounded-3xl border border-slate-700 bg-slate-950/90 p-7 text-center">
               <Clock className="mx-auto mb-3 h-12 w-12 text-rose-400" />
               <p className="text-xl font-black text-white">回答受付終了！</p>
               <p className="mt-2 text-sm text-slate-400">
-                {gameState?.correct_choice
+                {showAnswerResult && gameState?.correct_choice
                   ? `正解は「${gameState.correct_choice}」でした`
-                  : '正解発表をお待ちください...'}
+                  : isAnswerCheck
+                    ? 'アンサーチェック中... 正解発表をお待ちください'
+                    : '次の案内をお待ちください...'}
               </p>
             </div>
           </div>
         )}
 
         {/* 4. 待機中 / ランキング発表中（ボタンは押せない状態） */}
-        {!isThinking && !isAnswerCheck && (
+        {!isThinking && !isClosed && !isAnswerCheck && !isReveal && (
           <div className="flex flex-1 flex-col items-center justify-center px-3">
             <div className="w-full max-w-sm rounded-3xl border border-cyan-400/30 bg-slate-950/85 p-8 text-center shadow-[0_0_50px_rgba(0,229,255,0.12)]">
               <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full border-2 border-amber-400/50 bg-amber-400/10">

@@ -20,8 +20,9 @@ import {
 } from 'lucide-react'
 import {
   advanceToNextPeriod,
-  closeThinkingToAnswerCheck,
+  closeThinkingToClosed,
   loadQuestionToStage,
+  openAnswerCheck,
   prepareNextQuestion,
   resetQuizAll,
   revealCorrectChoice,
@@ -32,7 +33,7 @@ import {
   startThinkingTime,
   updateEventSettings,
 } from '../lib/quizService'
-import { CHOICE_META, CHOICES, computeRankings } from '../lib/ranking'
+import { CHOICE_META, CHOICES, computeChoiceStats, computeRankings } from '../lib/ranking'
 import { soundEngine } from '../lib/soundEngine'
 import {
   clearRuntimeSupabaseConfig,
@@ -142,9 +143,14 @@ export function HostControlPanel({
     [gameState.current_period, isPracticeMode, parsedQuestionNumber, questions],
   )
 
-  const currentAnswersCount = useMemo(
-    () => answers.filter((a) => a.question_id === gameState.question_id).length,
+  const currentQuestionAnswers = useMemo(
+    () => answers.filter((a) => a.question_id === gameState.question_id),
     [answers, gameState.question_id],
+  )
+  const currentAnswersCount = currentQuestionAnswers.length
+  const currentChoiceStats = useMemo(
+    () => computeChoiceStats(currentQuestionAnswers),
+    [currentQuestionAnswers],
   )
 
   const activeRankingCount = useMemo(() => {
@@ -732,13 +738,41 @@ export function HostControlPanel({
               ? `🧪 練習問題を開始！（${durationSec}秒・集計外）`
               : `シンキングタイム開始！（${durationSec}秒）`}
           </button>
+
+          {/* 運営パネル内のみのリアルタイム集計モニター */}
+          <div className="mt-2.5 grid grid-cols-4 gap-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-2 text-center">
+            {currentChoiceStats.map((s) => (
+              <div key={s.choice} className="rounded-lg bg-slate-900/90 py-1">
+                <span className={`font-display text-xs font-black ${CHOICE_META[s.choice].textColor}`}>
+                  {s.choice}
+                </span>
+                <span className="ml-1 font-mono-num text-xs font-bold text-white">
+                  {s.count}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runAction(() => closeThinkingToClosed())}
+            className={`mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-black transition ${
+              gameState.status === 'closed'
+                ? 'border-rose-400 bg-rose-500/25 text-rose-200'
+                : 'border-rose-500/60 bg-rose-600/70 text-white hover:bg-rose-500'
+            }`}
+          >
+            <PauseCircle className="h-4 w-4" />
+            回答締切（スクリーン集計は非公開）
+          </button>
         </div>
 
         {/* 3. アンサーチェック・正解発表 */}
         <div className="rounded-2xl border border-amber-400/40 bg-slate-900/90 p-3.5">
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-[11px] font-black tracking-wider text-amber-300">
-              3. アンサーチェック・正解発表
+              3. アンサーチェック ＆ 正解発表
             </p>
             {gameState.preset_correct_answer ? (
               <span className="rounded-full border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-black text-emerald-200">
@@ -751,50 +785,44 @@ export function HostControlPanel({
             )}
           </div>
 
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runAction(() => openAnswerCheck())}
+            className={`mb-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-black transition ${
+              gameState.status === 'answercheck' ||
+              (gameState.status === 'answer_check' && !gameState.correct_choice)
+                ? 'border-cyan-300 bg-cyan-500/25 text-cyan-100 shadow-[0_0_20px_rgba(0,229,255,0.3)]'
+                : 'border-cyan-400/70 bg-cyan-600/80 text-white hover:bg-cyan-500'
+            }`}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            アンサーチェック（Answer Check）で分布公開
+          </button>
+
           {gameState.preset_correct_answer && (
             <button
               type="button"
               disabled={busy}
               onClick={() => {
                 const target = gameState.preset_correct_answer!
-                void runAction(async () => {
-                  if (gameState.status !== 'answer_check') {
-                    await closeThinkingToAnswerCheck()
-                  }
-                  await revealCorrectChoice(gameState.question_id, target)
-                })
+                void runAction(() => revealCorrectChoice(gameState.question_id, target))
               }}
               className="mb-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.45)] transition hover:brightness-110"
             >
               <Sparkles className="h-4 w-4" />
-              {gameState.status !== 'answer_check'
-                ? `締切 ＆ 正解「${gameState.preset_correct_answer}${
-                    presetChoiceText ? `：${presetChoiceText}` : ''
-                  }」を発表！`
-                : `事前設定の正解「${gameState.preset_correct_answer}」を発表！`}
+              正解はこちら！（正解：{gameState.preset_correct_answer}
+              {presetChoiceText ? `・${presetChoiceText}` : ''}）
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void runAction(() => closeThinkingToAnswerCheck())}
-            className={`mb-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border py-2 text-xs font-black transition ${
-              gameState.status === 'answer_check'
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-rose-500/70 bg-rose-600/80 text-white hover:bg-rose-500'
-            }`}
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            締切 → アンサーチェック表示（分布のみ）
-          </button>
-
           <p className="mb-1.5 text-[11px] font-bold text-slate-300">
-            当日選択・手動で正解を発表（枠が光ります）：
+            手動・実演対決で「正解はこちら」を発表（枠が光ります）：
           </p>
           <div className="grid grid-cols-4 gap-2">
             {CHOICES.map((c: Choice) => {
-              const isSelected = gameState.correct_choice === c
+              const isSelected =
+                gameState.status === 'reveal' && gameState.correct_choice === c
               const isPreset = gameState.preset_correct_answer === c
               return (
                 <button
@@ -802,12 +830,7 @@ export function HostControlPanel({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void runAction(async () => {
-                      if (gameState.status !== 'answer_check') {
-                        await closeThinkingToAnswerCheck()
-                      }
-                      await revealCorrectChoice(gameState.question_id, c)
-                    })
+                    void runAction(() => revealCorrectChoice(gameState.question_id, c))
                   }
                   className={`font-display relative cursor-pointer rounded-xl border-2 bg-gradient-to-br ${CHOICE_META[c].bgGradient} py-2.5 text-xl font-black text-white transition active:scale-95 ${
                     isSelected

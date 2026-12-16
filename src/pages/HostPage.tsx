@@ -4,7 +4,7 @@ import { ConnectionFallback } from '../components/ConnectionFallback'
 import { HostControlPanel } from '../components/HostControlPanel'
 import { ProjectionStage } from '../components/ProjectionStage'
 import { useQuizRoom } from '../hooks/useQuizRoom'
-import { closeThinkingToAnswerCheck, revealCorrectChoice } from '../lib/quizService'
+import { closeThinkingToClosed, revealCorrectChoice } from '../lib/quizService'
 import { soundEngine } from '../lib/soundEngine'
 import type { Choice, VideoAction } from '../types/quiz'
 
@@ -46,12 +46,17 @@ export function HostPage() {
   }
 
   const handleAutoCloseThinking = useCallback(() => {
-    void closeThinkingToAnswerCheck()
+    void closeThinkingToClosed()
   }, [])
 
   const handleSelectCorrectOnStage = useCallback(
     (choice: Choice) => {
-      if (!gameState || gameState.status !== 'answer_check') return
+      if (
+        !gameState ||
+        (gameState.status !== 'answercheck' && gameState.status !== 'answer_check')
+      ) {
+        return
+      }
       soundEngine.unlock()
       void revealCorrectChoice(gameState.question_id, choice)
     },

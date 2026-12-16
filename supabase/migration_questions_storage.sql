@@ -16,6 +16,13 @@ alter table public.game_state
   add column if not exists reveal_media_url text,
   add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
 
+alter table public.game_state
+  drop constraint if exists game_state_status_check;
+
+alter table public.game_state
+  add constraint game_state_status_check
+  check (status in ('waiting', 'thinking', 'closed', 'answercheck', 'answer_check', 'reveal', 'period_ranking', 'overall_ranking'));
+
 alter table public.answers
   add column if not exists is_practice boolean not null default false;
 
@@ -98,7 +105,29 @@ begin
 end;
 $$;
 
--- 3.5 サーバー基準時刻取得用 RPC（端末間の時計ズレ補正用）
+-- 3.5 サーバー基準時刻取得用 & 正解発表RPC
+create or replace function public.judge_question_answers(
+  p_question_id uuid,
+  p_correct_choice text
+)
+returns void
+language plpgsql
+security definer
+as $$
+begin
+  update public.game_state
+  set
+    status = 'reveal',
+    correct_choice = p_correct_choice,
+    updated_at = now()
+  where id = 1;
+
+  update public.answers
+  set is_correct = (choice = p_correct_choice)
+  where question_id = p_question_id;
+end;
+$$;
+
 create or replace function public.get_server_time()
 returns timestamptz
 language sql
@@ -121,6 +150,13 @@ grant execute on function public.reset_quiz_data(boolean) to anon, authenticated
 alter table public.game_state enable row level security;
 alter table public.questions enable row level security;
 alter table public.participants enable row level security;
+alter table public.game_state
+  drop constraint if exists game_state_status_check;
+
+alter table public.game_state
+  add constraint game_state_status_check
+  check (status in ('waiting', 'thinking', 'closed', 'answercheck', 'answer_check', 'reveal', 'period_ranking', 'overall_ranking'));
+
 alter table public.answers enable row level security;
 
 drop policy if exists "Allow public read game_state" on public.game_state;

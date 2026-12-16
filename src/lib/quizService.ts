@@ -1005,10 +1005,23 @@ export async function startThinkingTime(options: {
   return { gameState: nextState, loadedQuestion, lookupFailed }
 }
 
-export async function closeThinkingToAnswerCheck(): Promise<GameState> {
+/** 回答受付終了（集計非公開状態へ） */
+export async function closeThinkingToClosed(): Promise<GameState> {
   return patchGameState(
     {
-      status: 'answer_check',
+      status: 'closed',
+      correct_choice: null,
+    },
+    'state_update',
+  )
+}
+
+/** アンサーチェック（選択肢A〜Dの回答分布を公開・正解はまだ非表示） */
+export async function openAnswerCheck(): Promise<GameState> {
+  return patchGameState(
+    {
+      status: 'answercheck',
+      correct_choice: null,
     },
     'state_update',
   )
@@ -1024,19 +1037,19 @@ export async function revealCorrectChoice(
       p_correct_choice: correctChoice,
     })
     if (error) throw error
-    const fresh = await fetchGameState()
-    await broadcastSupabaseSignal({
-      type: 'state_update',
-      gameState: fresh,
-      questionId,
-      sentAtMs: Date.now(),
-    })
-    return fresh
+    return patchGameState(
+      {
+        status: 'reveal',
+        correct_choice: correctChoice,
+      },
+      'state_update',
+    )
   }
 
   const store = readDemoStore()
   store.gameState = {
     ...store.gameState,
+    status: 'reveal',
     correct_choice: correctChoice,
     updated_at: new Date().toISOString(),
   }

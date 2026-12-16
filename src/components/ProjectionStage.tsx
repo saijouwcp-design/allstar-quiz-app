@@ -140,8 +140,17 @@ export function ProjectionStage({
     setVideoNeedsUserGesture(false)
   }, [gameState.media_url, gameState.question_id])
 
+  const isClosedPhase = gameState.status === 'closed'
+  const isRevealPhase =
+    gameState.status === 'reveal' ||
+    (gameState.status === 'answer_check' && gameState.correct_choice !== null)
+  const isAnswerCheckPhase =
+    gameState.status === 'answercheck' ||
+    (gameState.status === 'answer_check' && gameState.correct_choice === null)
+  const showCorrectHighlight = isRevealPhase && gameState.correct_choice !== null
+
   const hasRevealMedia =
-    gameState.status === 'answer_check' &&
+    isRevealPhase &&
     gameState.correct_choice !== null &&
     gameState.reveal_media_type !== 'none' &&
     Boolean(gameState.reveal_media_url)
@@ -150,7 +159,7 @@ export function ProjectionStage({
   useEffect(() => {
     const revealVideo = revealVideoRef.current
     if (
-      gameState.status !== 'answer_check' ||
+      !isRevealPhase ||
       !gameState.correct_choice ||
       gameState.reveal_media_type !== 'video' ||
       !gameState.reveal_media_url
@@ -206,7 +215,12 @@ export function ProjectionStage({
     if (enableAudio) {
       if (gameState.status === 'thinking' && prevStatus !== 'thinking') {
         soundEngine.playQuestionStart()
-      } else if (gameState.status === 'answer_check' && prevStatus === 'thinking') {
+      } else if (
+        (gameState.status === 'closed' ||
+          gameState.status === 'answercheck' ||
+          gameState.status === 'answer_check') &&
+        prevStatus === 'thinking'
+      ) {
         soundEngine.playTimeUp()
       }
 
@@ -331,8 +345,6 @@ export function ProjectionStage({
 
   const participantCount = participants.length
   const answeredCount = currentQuestionAnswers.length
-  const answerRate =
-    participantCount > 0 ? Math.min(100, Math.round((answeredCount / participantCount) * 100)) : 0
   const remainingSecFloat = (remainingMs / 1000).toFixed(1)
   const remainingSecCeil = Math.ceil(remainingMs / 1000)
   const isUrgent = remainingMs > 0 && remainingMs <= 3000
@@ -665,44 +677,26 @@ export function ProjectionStage({
                 </div>
               </div>
 
-              {/* リアルタイム回答済み人数 & 4択ラベル */}
+              {/* 4択ラベル（シンキングタイム中は回答人数・グラフ非公開） */}
               <div className="flex flex-col justify-center rounded-3xl border-2 border-amber-400/50 bg-slate-950/85 p-6 shadow-[0_0_60px_rgba(251,191,36,0.16)]">
                 <p className="text-xs font-black tracking-widest text-amber-300">
-                  リアルタイム回答状況
+                  CHOICES — スマホで A・B・C・D をタップ！
                 </p>
-                <div className="mt-3 flex items-baseline gap-3">
-                  <span className="font-display text-6xl font-black text-gold-gradient">
-                    {answeredCount}
-                  </span>
-                  <span className="font-mono-num text-2xl font-bold text-slate-400">
-                    / {participantCount} 人
-                  </span>
-                  <span className="ml-auto font-mono-num text-lg font-extrabold text-cyan-300">
-                    {answerRate}%
-                  </span>
-                </div>
 
-                <div className="mt-4 h-4 w-full overflow-hidden rounded-full border border-amber-400/30 bg-slate-900">
-                  <div
-                    className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-cyan-400 transition-all duration-200"
-                    style={{ width: `${answerRate}%` }}
-                  />
-                </div>
-
-                <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {CHOICES.map((c) => {
                     const text = getChoiceText(gameState, c)
                     return (
                       <div
                         key={c}
-                        className="flex items-center gap-2.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2"
+                        className="flex items-center gap-3 rounded-2xl border border-slate-700/80 bg-slate-900/90 px-4 py-3.5"
                       >
                         <div
-                          className={`font-display flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${CHOICE_META[c].bgGradient} text-lg font-black text-white`}
+                          className={`font-display flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${CHOICE_META[c].bgGradient} text-xl font-black text-white shadow`}
                         >
                           {c}
                         </div>
-                        <span className="truncate text-sm font-bold text-white">
+                        <span className="truncate text-base font-black text-white">
                           {text || `選択肢 ${c}`}
                         </span>
                       </div>
@@ -714,14 +708,14 @@ export function ProjectionStage({
           </div>
         )}
 
-        {/* ================= 3. アンサーチェック ================= */}
-        {gameState.status === 'answer_check' && (
+        {/* ================= 2.5 回答締切直後（集計非公開状態） ================= */}
+        {isClosedPhase && (
           <div className="mx-auto w-full max-w-6xl space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-amber-500/15 px-4 py-1 text-xs font-black tracking-widest text-amber-300">
-                    ANSWER CHECK — 回答締切！
+                  <div className="inline-flex items-center gap-2 rounded-full border border-rose-400/60 bg-rose-500/20 px-4 py-1 text-xs font-black tracking-widest text-rose-200">
+                    TIME UP — 回答受付終了！
                   </div>
                   {gameState.is_practice && (
                     <span className="rounded-full border border-fuchsia-400/70 bg-fuchsia-600/30 px-3.5 py-1 text-xs font-black text-fuchsia-200">
@@ -730,13 +724,76 @@ export function ProjectionStage({
                   )}
                 </div>
                 <h2 className="text-gold-gradient mt-2 text-3xl font-black sm:text-4xl">
-                  {gameState.correct_choice
-                    ? `正解は 「${gameState.correct_choice}${
+                  回答を締め切りました！アンサーチェックをお待ちください...
+                </h2>
+              </div>
+            </div>
+
+            {gameState.question_title && (
+              <div className="rounded-2xl border border-slate-700 bg-slate-950/80 px-6 py-3 text-lg font-bold text-amber-100">
+                Q. {gameState.question_title}
+              </div>
+            )}
+
+            {gameState.media_type !== 'none' && gameState.media_url && (
+              <div>{renderMediaBlock('max-h-[30vh]')}</div>
+            )}
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {CHOICES.map((c) => {
+                const meta = CHOICE_META[c]
+                const choiceText = getChoiceText(gameState, c)
+                return (
+                  <div
+                    key={c}
+                    className="flex items-center gap-4 rounded-3xl border-2 border-slate-700/90 bg-slate-950/85 p-5"
+                  >
+                    <div
+                      className={`font-display flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 bg-gradient-to-br ${meta.bgGradient} ${meta.border} text-3xl font-black text-white shadow-lg`}
+                    >
+                      {c}
+                    </div>
+                    <span className="truncate text-xl font-black text-white">
+                      {choiceText || `選択肢 ${c}`}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ================= 3 & 4. アンサーチェック / 正解発表 ================= */}
+        {(isAnswerCheckPhase || isRevealPhase) && (
+          <div className="mx-auto w-full max-w-6xl space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className={`inline-flex items-center gap-2 rounded-full border px-4 py-1 text-xs font-black tracking-widest ${
+                      showCorrectHighlight
+                        ? 'border-amber-300 bg-amber-400/20 text-amber-200'
+                        : 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                    }`}
+                  >
+                    {showCorrectHighlight
+                      ? 'ANSWER REVEAL — 正解発表！！'
+                      : 'ANSWER CHECK — 回答分布公開！'}
+                  </div>
+                  {gameState.is_practice && (
+                    <span className="rounded-full border border-fuchsia-400/70 bg-fuchsia-600/30 px-3.5 py-1 text-xs font-black text-fuchsia-200">
+                      🧪 練習問題（スコア対象外）
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-gold-gradient mt-2 text-3xl font-black sm:text-4xl">
+                  {showCorrectHighlight && gameState.correct_choice
+                    ? `正解はこちら！「${gameState.correct_choice}${
                         getChoiceText(gameState, gameState.correct_choice)
                           ? `：${getChoiceText(gameState, gameState.correct_choice)}`
                           : ''
-                      }」 ！！`
-                    : 'みんなの回答分布'}
+                      }」！！`
+                    : 'みんなの回答分布（アンサーチェック）'}
                 </h2>
               </div>
 
@@ -829,8 +886,8 @@ export function ProjectionStage({
               {choiceStats.map((stat) => {
                 const meta = CHOICE_META[stat.choice]
                 const choiceText = getChoiceText(gameState, stat.choice)
-                const hasCorrect = gameState.correct_choice !== null
-                const isWinner = gameState.correct_choice === stat.choice
+                const hasCorrect = showCorrectHighlight
+                const isWinner = showCorrectHighlight && gameState.correct_choice === stat.choice
                 const isDimmed = hasCorrect && !isWinner
 
                 return (

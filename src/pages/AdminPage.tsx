@@ -3,7 +3,7 @@ import { Trophy, Users } from 'lucide-react'
 import { ConnectionFallback } from '../components/ConnectionFallback'
 import { HostControlPanel } from '../components/HostControlPanel'
 import { useQuizRoom } from '../hooks/useQuizRoom'
-import { closeThinkingToAnswerCheck } from '../lib/quizService'
+import { closeThinkingToClosed } from '../lib/quizService'
 import { computeRankings, formatTimeMs } from '../lib/ranking'
 import { soundEngine } from '../lib/soundEngine'
 
@@ -40,7 +40,7 @@ export function AdminPage() {
       const adjustedNow = Date.now() + clockOffsetMs
       if (adjustedNow >= targetEnd && autoClosedRef.current !== gameState.question_id) {
         autoClosedRef.current = gameState.question_id
-        void closeThinkingToAnswerCheck()
+        void closeThinkingToClosed()
       }
     }, 150)
 

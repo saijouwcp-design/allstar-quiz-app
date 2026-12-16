@@ -8,7 +8,7 @@ create table if not exists public.game_state (
   id integer primary key default 1 check (id = 1),
   event_title text not null default '忘年会オールスター感謝祭',
   status text not null default 'waiting'
-    check (status in ('waiting', 'thinking', 'answer_check', 'period_ranking', 'overall_ranking')),
+    check (status in ('waiting', 'thinking', 'closed', 'answercheck', 'answer_check', 'reveal', 'period_ranking', 'overall_ranking')),
   current_period integer not null default 1 check (current_period >= 1),
   current_question_number integer not null default 1 check (current_question_number >= 1),
   is_practice boolean not null default false,
@@ -106,6 +106,7 @@ as $$
 begin
   update public.game_state
   set
+    status = 'reveal',
     correct_choice = p_correct_choice,
     updated_at = now()
   where id = 1;

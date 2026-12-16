@@ -7,7 +7,10 @@ export type VideoAction = 'play' | 'pause' | 'restart'
 export type GameStatus =
   | 'waiting'
   | 'thinking'
+  | 'closed'
+  | 'answercheck'
   | 'answer_check'
+  | 'reveal'
   | 'period_ranking'
   | 'overall_ranking'
 
