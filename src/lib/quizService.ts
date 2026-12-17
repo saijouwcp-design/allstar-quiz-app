@@ -1153,12 +1153,30 @@ export async function setRevealedRank(revealedRank: number): Promise<GameState> 
 export async function advanceToNextPeriod(): Promise<GameState> {
   const current = await fetchGameState()
   const nextPeriod = current.current_period + 1
-  const { gameState } = await loadQuestionToStage({
-    period: nextPeriod,
-    questionNumber: 1,
-    isPractice: false,
-  })
-  return gameState
+  return patchGameState(
+    {
+      status: 'waiting',
+      current_period: nextPeriod,
+      current_question_number: 1,
+      is_practice: false,
+      question_type: 'normal',
+      question_id: crypto.randomUUID(),
+      question_title: '',
+      choice_a: '',
+      choice_b: '',
+      choice_c: '',
+      choice_d: '',
+      preset_correct_answer: null,
+      media_url: null,
+      media_type: 'none',
+      reveal_media_url: null,
+      reveal_media_type: 'none',
+      thinking_started_at: null,
+      correct_choice: null,
+      revealed_rank: 11,
+    },
+    'state_update',
+  )
 }
 
 export async function resetQuizAll(clearParticipants: boolean): Promise<GameState> {

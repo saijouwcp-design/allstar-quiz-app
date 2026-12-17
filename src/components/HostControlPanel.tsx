@@ -994,7 +994,7 @@ export function HostControlPanel({
               void runAction(async () => {
                 await advanceToNextPeriod()
                 setInfoMessage(
-                  `第${gameState.current_period + 1}ピリオドへ進みました（Q1自動確認済み）`,
+                  `第${gameState.current_period + 1}ピリオドへ切り替えました（スタンバイ画面）`,
                 )
               })
             }
@@ -1004,7 +1004,7 @@ export function HostControlPanel({
             第{gameState.current_period + 1}ピリオドへ（ピリオド成績リセット）
           </button>
           <p className="mt-1.5 text-[10px] text-slate-400">
-            ※ ピリオド成績を0に戻し、総合ランキングには加算したまま次ピリオドQ1を読み込みます
+            ※ ピリオド成績を0に戻してスタンバイ画面へ戻します（第1問は開始時に自動読込されます）
           </p>
         </div>
 
