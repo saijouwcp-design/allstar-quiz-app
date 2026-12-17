@@ -869,7 +869,7 @@ export function HostControlPanel({
         {/* 4 & 5. ランキング発表 */}
         <div className="rounded-2xl border border-amber-400/40 bg-slate-900/90 p-3.5">
           <p className="mb-2 text-[11px] font-black tracking-wider text-amber-300">
-            4 & 5. ランキング発表（上位4名自動表示）
+            4 & 5. ランキング発表（最下位〜4位まで）
           </p>
 
           <div className="grid grid-cols-2 gap-2">
@@ -884,7 +884,7 @@ export function HostControlPanel({
               }`}
             >
               <Trophy className="h-4 w-4 text-amber-300" />
-              ピリオドTOP4
+              ピリオド発表
             </button>
 
             <button
@@ -898,14 +898,14 @@ export function HostControlPanel({
               }`}
             >
               <Award className="h-4 w-4 text-cyan-300" />
-              総合TOP4
+              総合発表
             </button>
           </div>
 
           {(gameState.status === 'period_ranking' || gameState.status === 'overall_ranking') && (
             <div className="mt-3 space-y-2 rounded-xl border border-slate-700/80 bg-slate-950/70 p-2.5">
               <p className="text-[11px] font-bold text-slate-300">
-                上位4位までが順番に自動表示されます（追加操作は不要です）。
+                1位〜3位は伏せた状態で、最下位から4位までを順番に表示します。
               </p>
               <button
                 type="button"
