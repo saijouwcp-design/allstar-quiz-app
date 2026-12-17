@@ -52,13 +52,24 @@ function createInitialGameState(): GameState {
   }
 }
 
+function normalizeGameState(raw?: Partial<GameState> | null): GameState {
+  const merged = { ...createInitialGameState(), ...(raw ?? {}) }
+  return {
+    ...merged,
+    revealed_rank:
+      typeof merged.revealed_rank === 'number' && Number.isFinite(merged.revealed_rank)
+        ? merged.revealed_rank
+        : 11,
+  }
+}
+
 function readDemoStore(): DemoStore {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DemoStore>
       return {
-        gameState: { ...createInitialGameState(), ...parsed.gameState },
+        gameState: normalizeGameState(parsed.gameState),
         questions: parsed.questions ?? [],
         participants: parsed.participants ?? [],
         answers: parsed.answers ?? [],
@@ -276,9 +287,9 @@ export async function fetchGameState(): Promise<GameState> {
         .select()
         .single()
       if (insertErr) throw insertErr
-      return { ...createInitialGameState(), ...(inserted as Partial<GameState>) }
+      return normalizeGameState(inserted as Partial<GameState>)
     }
-    return { ...createInitialGameState(), ...(data as Partial<GameState>) }
+    return normalizeGameState(data as Partial<GameState>)
   }
   return readDemoStore().gameState
 }
@@ -729,7 +740,7 @@ async function patchGameState(
       .select()
       .single()
     if (error) throw error
-    const nextState = { ...createInitialGameState(), ...(data as Partial<GameState>) }
+    const nextState = normalizeGameState(data as Partial<GameState>)
     const startedAtMs = nextState.thinking_started_at
       ? new Date(nextState.thinking_started_at).getTime()
       : undefined

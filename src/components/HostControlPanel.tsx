@@ -169,6 +169,11 @@ export function HostControlPanel({
     [activeRankings],
   )
 
+  const revealedTopRank =
+    typeof gameState.revealed_rank === 'number' && Number.isFinite(gameState.revealed_rank)
+      ? gameState.revealed_rank
+      : 11
+
   const runAction = async (fn: () => Promise<unknown>) => {
     if (busy) return
     soundEngine.unlock()
@@ -925,11 +930,11 @@ export function HostControlPanel({
               <div className="flex items-center justify-between text-[11px] font-bold">
                 <span className="text-slate-300">TOP3 手動発表（順番操作）</span>
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-amber-300">
-                  {gameState.revealed_rank <= 1
+                  {revealedTopRank <= 1
                     ? '1位まで発表済み'
-                    : gameState.revealed_rank === 2
+                    : revealedTopRank === 2
                       ? '2位まで発表済み'
-                      : gameState.revealed_rank === 3
+                      : revealedTopRank === 3
                         ? '3位まで発表済み'
                         : 'TOP3 未発表'}
                 </span>
@@ -938,16 +943,16 @@ export function HostControlPanel({
               <div className="space-y-1.5">
                 <button
                   type="button"
-                  disabled={busy || activeRankings.length === 0 || gameState.revealed_rank <= 3}
+                  disabled={busy || activeRankings.length === 0 || revealedTopRank <= 3}
                   onClick={() => void runAction(() => setRevealedRank(3))}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-xs font-black transition disabled:cursor-not-allowed ${
-                    gameState.revealed_rank <= 3
+                    revealedTopRank <= 3
                       ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-300 opacity-85'
                       : 'border-amber-500/70 bg-gradient-to-r from-amber-700/60 to-amber-900/60 text-amber-100 hover:border-amber-300 disabled:opacity-45'
                   }`}
                 >
                   <span>
-                    {gameState.revealed_rank <= 3
+                    {revealedTopRank <= 3
                       ? '✓ 3位を表示（発表済み）'
                       : '🥉 3位を表示'}
                   </span>
@@ -958,20 +963,20 @@ export function HostControlPanel({
 
                 <button
                   type="button"
-                  disabled={busy || activeRankings.length === 0 || gameState.revealed_rank !== 3}
+                  disabled={busy || activeRankings.length === 0 || revealedTopRank !== 3}
                   onClick={() => void runAction(() => setRevealedRank(2))}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-xs font-black transition disabled:cursor-not-allowed ${
-                    gameState.revealed_rank <= 2
+                    revealedTopRank <= 2
                       ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-300 opacity-85'
-                      : gameState.revealed_rank === 3
+                      : revealedTopRank === 3
                         ? 'border-slate-300/80 bg-gradient-to-r from-slate-600/70 to-slate-800/80 text-white hover:border-white'
                         : 'border-slate-800 bg-slate-900/60 text-slate-500 opacity-60'
                   }`}
                 >
                   <span>
-                    {gameState.revealed_rank <= 2
+                    {revealedTopRank <= 2
                       ? '✓ 2位を表示（発表済み）'
-                      : gameState.revealed_rank > 3
+                      : revealedTopRank > 3
                         ? '🔒 2位を表示（3位のあと）'
                         : '🥈 2位を表示'}
                   </span>
@@ -982,20 +987,20 @@ export function HostControlPanel({
 
                 <button
                   type="button"
-                  disabled={busy || activeRankings.length === 0 || gameState.revealed_rank !== 2}
+                  disabled={busy || activeRankings.length === 0 || revealedTopRank !== 2}
                   onClick={() => void runAction(() => setRevealedRank(1))}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-xs font-black transition disabled:cursor-not-allowed ${
-                    gameState.revealed_rank <= 1
+                    revealedTopRank <= 1
                       ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-300 opacity-85'
-                      : gameState.revealed_rank === 2
+                      : revealedTopRank === 2
                         ? 'border-amber-300 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.45)]'
                         : 'border-slate-800 bg-slate-900/60 text-slate-500 opacity-60'
                   }`}
                 >
                   <span>
-                    {gameState.revealed_rank <= 1
+                    {revealedTopRank <= 1
                       ? '✓ 1位を表示（発表済み）'
-                      : gameState.revealed_rank > 2
+                      : revealedTopRank > 2
                         ? '🔒 1位を表示（2位のあと）'
                         : '🥇 1位を表示（チャンピオン）'}
                   </span>
@@ -1010,7 +1015,7 @@ export function HostControlPanel({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void runAction(() => setRevealedRank(gameState.revealed_rank === 11 ? 10 : 11))
+                    void runAction(() => setRevealedRank(revealedTopRank === 11 ? 10 : 11))
                   }
                   className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-400/40 bg-slate-800 py-1.5 text-[11px] font-bold text-amber-200 transition hover:border-amber-300 disabled:cursor-not-allowed disabled:opacity-45"
                 >

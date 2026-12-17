@@ -85,6 +85,7 @@ export function ProjectionStage({
   const prevStatusRef = useRef<string>(gameState.status)
   const prevCorrectRef = useRef<Choice | null>(gameState.correct_choice)
   const prevRevealedRankForResetRef = useRef<number>(gameState.revealed_rank)
+  const prevStatusForResetRef = useRef<string>(gameState.status)
   const prevTopRevealSoundRef = useRef<number>(gameState.revealed_rank)
 
   const enableAudioRef = useRef(enableAudio)
@@ -131,7 +132,10 @@ export function ProjectionStage({
   const isRankingPhase =
     gameState.status === 'period_ranking' || gameState.status === 'overall_ranking'
 
-  const revealedTopRank = gameState.revealed_rank
+  const revealedTopRank =
+    typeof gameState.revealed_rank === 'number' && Number.isFinite(gameState.revealed_rank)
+      ? gameState.revealed_rank
+      : 11
   const revealedTopEntries = useMemo(
     () =>
       activeAllRankings.filter(
@@ -140,18 +144,21 @@ export function ProjectionStage({
     [activeAllRankings, revealedTopRank],
   )
 
-  // TOP3開示状態が「未開示(>3)」へリセットされた場合のみ4位以下の順次表示をやり直す
+  // 同一ランキングフェーズ内でTOP3未開示(>3)へリセットされた場合のみ4位以下の順次表示をやり直す
   useEffect(() => {
-    const prev = prevRevealedRankForResetRef.current
-    prevRevealedRankForResetRef.current = gameState.revealed_rank
+    const prevRank = prevRevealedRankForResetRef.current
+    const prevStatus = prevStatusForResetRef.current
+    prevRevealedRankForResetRef.current = revealedTopRank
+    prevStatusForResetRef.current = gameState.status
     if (
       isRankingPhase &&
-      prev !== gameState.revealed_rank &&
-      gameState.revealed_rank > TOP_HIDDEN_RANK_LIMIT
+      prevStatus === gameState.status &&
+      prevRank !== revealedTopRank &&
+      revealedTopRank > TOP_HIDDEN_RANK_LIMIT
     ) {
       setRankingReplayNonce((n) => n + 1)
     }
-  }, [isRankingPhase, gameState.revealed_rank])
+  }, [isRankingPhase, gameState.status, revealedTopRank])
 
   // ランキング発表フェーズ突入時に最下位→4位へ一定間隔で自動順次表示（3〜1位手動開示ではリセットしない）
   useEffect(() => {
@@ -194,7 +201,7 @@ export function ProjectionStage({
   // 3位・2位・1位が手動開示されたときの効果音＆チャンピオン紙吹雪演出
   useEffect(() => {
     const prev = prevTopRevealSoundRef.current
-    const curr = gameState.revealed_rank
+    const curr = revealedTopRank
     prevTopRevealSoundRef.current = curr
 
     if (!isRankingPhase || curr >= prev || curr > TOP_HIDDEN_RANK_LIMIT) {
@@ -231,7 +238,7 @@ export function ProjectionStage({
       }, 260)
       return () => window.clearTimeout(sideTimer)
     }
-  }, [isRankingPhase, gameState.revealed_rank, activeAllRankings])
+  }, [isRankingPhase, revealedTopRank, activeAllRankings])
 
   // リモート動画再生コントロール
   useEffect(() => {
