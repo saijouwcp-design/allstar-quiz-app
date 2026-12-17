@@ -26,12 +26,16 @@ import { soundEngine } from '../lib/soundEngine'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { Answer, Choice, GameState, Participant, VideoAction } from '../types/quiz'
 
+/** ランキング順次表示のアニメーション間隔（ミリ秒） */
+const RANK_REVEAL_INTERVAL_MS = 350
+const RANK_REVEAL_INITIAL_DELAY_MS = 250
+const RANK_DISPLAY_LIMIT = 4
+
 interface ProjectionStageProps {
   gameState: GameState
   participants: Participant[]
   answers: Answer[]
   showQrOnWaiting?: boolean
-  drumrollingRank?: number | null
   autoCloseOnZero?: boolean
   onAutoCloseThinking?: () => void
   onSelectCorrectChoice?: (choice: Choice) => void
@@ -58,7 +62,6 @@ export function ProjectionStage({
   participants,
   answers,
   showQrOnWaiting = true,
-  drumrollingRank = null,
   autoCloseOnZero = false,
   onAutoCloseThinking,
   onSelectCorrectChoice,
@@ -72,6 +75,7 @@ export function ProjectionStage({
   const [videoNeedsUserGesture, setVideoNeedsUserGesture] = useState(false)
   const [introVideoMuted, setIntroVideoMuted] = useState(!enableAudio)
   const [revealVideoMuted, setRevealVideoMuted] = useState(!enableAudio)
+  const [revealedRankCount, setRevealedRankCount] = useState(0)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const introVideoRef = useRef<HTMLVideoElement | null>(null)
   const revealVideoRef = useRef<HTMLVideoElement | null>(null)
@@ -79,7 +83,6 @@ export function ProjectionStage({
   const autoClosedQuestionRef = useRef<string | null>(null)
   const prevStatusRef = useRef<string>(gameState.status)
   const prevCorrectRef = useRef<Choice | null>(gameState.correct_choice)
-  const prevRevealedRef = useRef<number>(gameState.revealed_rank)
 
   const enableAudioRef = useRef(enableAudio)
   enableAudioRef.current = enableAudio
@@ -103,15 +106,86 @@ export function ProjectionStage({
     [currentQuestionAnswers],
   )
 
-  const periodTop10 = useMemo(
-    () => computeRankings(participants, answers, gameState.current_period).slice(0, 10),
+  const periodTop4 = useMemo(
+    () =>
+      computeRankings(participants, answers, gameState.current_period)
+        .filter((entry) => entry.rank <= RANK_DISPLAY_LIMIT)
+        .slice(0, 8),
     [participants, answers, gameState.current_period],
   )
 
-  const overallTop10 = useMemo(
-    () => computeRankings(participants, answers).slice(0, 10),
+  const overallTop4 = useMemo(
+    () =>
+      computeRankings(participants, answers)
+        .filter((entry) => entry.rank <= RANK_DISPLAY_LIMIT)
+        .slice(0, 8),
     [participants, answers],
   )
+
+  const activeRankings =
+    gameState.status === 'overall_ranking' ? overallTop4 : periodTop4
+  const isRankingPhase =
+    gameState.status === 'period_ranking' || gameState.status === 'overall_ranking'
+
+  // ランキング発表フェーズ突入時に4位→1位へ一定間隔で自動順次表示
+  useEffect(() => {
+    if (!isRankingPhase) {
+      setRevealedRankCount(0)
+      return
+    }
+
+    const total = activeRankings.length
+    if (total === 0) {
+      setRevealedRankCount(0)
+      return
+    }
+
+    setRevealedRankCount(0)
+    const timers: number[] = []
+
+    for (let step = 1; step <= total; step++) {
+      const delay = RANK_REVEAL_INITIAL_DELAY_MS + (step - 1) * RANK_REVEAL_INTERVAL_MS
+      const timerId = window.setTimeout(() => {
+        setRevealedRankCount(step)
+        const targetEntry = activeRankings[total - step]
+        const isFirstPlace = targetEntry?.rank === 1
+        if (enableAudioRef.current) {
+          soundEngine.playRankReveal(isFirstPlace)
+        }
+        if (step === total && isFirstPlace) {
+          void confetti({
+            particleCount: 130,
+            spread: 110,
+            origin: { y: 0.55 },
+            colors: ['#ffd700', '#fbbf24', '#00e5ff', '#ffffff'],
+          })
+          const sideTimer = window.setTimeout(() => {
+            void confetti({
+              particleCount: 80,
+              angle: 60,
+              spread: 70,
+              origin: { x: 0.1, y: 0.7 },
+              colors: ['#ffd700', '#00e5ff', '#ffffff'],
+            })
+            void confetti({
+              particleCount: 80,
+              angle: 120,
+              spread: 70,
+              origin: { x: 0.9, y: 0.7 },
+              colors: ['#ffd700', '#00e5ff', '#ffffff'],
+            })
+          }, 260)
+          timers.push(sideTimer)
+        }
+      }, delay)
+      timers.push(timerId)
+    }
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameState.status, gameState.current_period, gameState.revealed_rank, activeRankings.length])
 
   // リモート動画再生コントロール
   useEffect(() => {
@@ -257,11 +331,10 @@ export function ProjectionStage({
     gameState.status,
   ])
 
-  // ステータス遷移時の効果音 & 花火演出
+  // ステータス遷移時の効果音 & 正解花火演出
   useEffect(() => {
     const prevStatus = prevStatusRef.current
     const prevCorrect = prevCorrectRef.current
-    const prevRevealed = prevRevealedRef.current
 
     if (enableAudio) {
       if (gameState.status === 'thinking' && prevStatus !== 'thinking') {
@@ -278,13 +351,6 @@ export function ProjectionStage({
       if (gameState.correct_choice && gameState.correct_choice !== prevCorrect) {
         soundEngine.playCorrectReveal()
       }
-
-      if (
-        (gameState.status === 'period_ranking' || gameState.status === 'overall_ranking') &&
-        gameState.revealed_rank < prevRevealed
-      ) {
-        soundEngine.playRankReveal(gameState.revealed_rank === 1)
-      }
     }
 
     if (gameState.correct_choice && gameState.correct_choice !== prevCorrect) {
@@ -296,44 +362,9 @@ export function ProjectionStage({
       })
     }
 
-    if (
-      (gameState.status === 'period_ranking' || gameState.status === 'overall_ranking') &&
-      gameState.revealed_rank === 1 &&
-      prevRevealed !== 1
-    ) {
-      void confetti({
-        particleCount: 130,
-        spread: 110,
-        origin: { y: 0.55 },
-        colors: ['#ffd700', '#fbbf24', '#00e5ff', '#ffffff'],
-      })
-      window.setTimeout(() => {
-        void confetti({
-          particleCount: 80,
-          angle: 60,
-          spread: 70,
-          origin: { x: 0.1, y: 0.7 },
-          colors: ['#ffd700', '#00e5ff', '#ffffff'],
-        })
-        void confetti({
-          particleCount: 80,
-          angle: 120,
-          spread: 70,
-          origin: { x: 0.9, y: 0.7 },
-          colors: ['#ffd700', '#00e5ff', '#ffffff'],
-        })
-      }, 280)
-    }
-
     prevStatusRef.current = gameState.status
     prevCorrectRef.current = gameState.correct_choice
-    prevRevealedRef.current = gameState.revealed_rank
-  }, [
-    enableAudio,
-    gameState.correct_choice,
-    gameState.revealed_rank,
-    gameState.status,
-  ])
+  }, [enableAudio, gameState.correct_choice, gameState.status])
 
   // シンキングタイムのカウントダウン（開始タイムスタンプ基準・依存配列最小化）
   useEffect(() => {
@@ -404,8 +435,6 @@ export function ProjectionStage({
       ? Math.max(0, Math.min(100, (remainingMs / (gameState.thinking_duration_sec * 1000)) * 100))
       : 0
 
-  const activeRankings =
-    gameState.status === 'overall_ranking' ? overallTop10 : periodTop10
   const isPeriodRanking = gameState.status === 'period_ranking'
 
   const hasLoadedQuestionContent =
@@ -1090,8 +1119,8 @@ export function ProjectionStage({
               </div>
               <h2 className="text-gold-gradient mt-2 text-3xl font-black sm:text-5xl">
                 {isPeriodRanking
-                  ? `第${gameState.current_period}ピリオド トップ10発表！`
-                  : '🏆 総合ランキング トップ10 🏆'}
+                  ? `第${gameState.current_period}ピリオド 上位${RANK_DISPLAY_LIMIT}位発表！`
+                  : `🏆 総合ランキング 上位${RANK_DISPLAY_LIMIT}位 🏆`}
               </h2>
               <p className="mt-1 text-xs font-bold text-slate-400">
                 順位ルール：正解数が多い順 ＞ 同じ正解数は合計回答タイムが早い順（ミリ秒）
@@ -1103,33 +1132,24 @@ export function ProjectionStage({
                 まだ参加者データがありません
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {activeRankings.map((entry) => {
-                  const isRevealed = entry.rank >= gameState.revealed_rank
-                  const isDrumrollingTarget = drumrollingRank === entry.rank
-                  const isChampion = entry.rank === 1 && isRevealed
+              <div className="space-y-3">
+                {activeRankings.map((entry, idx) => {
+                  const revealStep = activeRankings.length - idx
+                  const isVisible = revealStep <= revealedRankCount
+                  const isChampion = entry.rank === 1
 
-                  if (!isRevealed) {
+                  if (!isVisible) {
                     return (
                       <div
                         key={entry.participantId}
-                        className={`flex items-center justify-between rounded-2xl border px-5 py-3.5 transition ${
-                          isDrumrollingTarget
-                            ? 'animate-drumroll border-amber-400 bg-amber-500/20 shadow-[0_0_30px_rgba(251,191,36,0.5)]'
-                            : 'border-slate-800 bg-slate-950/75'
+                        aria-hidden="true"
+                        className={`pointer-events-none opacity-0 select-none ${
+                          isChampion
+                            ? 'rounded-3xl border-2 px-6 py-5'
+                            : 'rounded-2xl border px-5 py-3.5'
                         }`}
                       >
-                        <div className="flex items-center gap-4">
-                          <span className="font-display flex h-10 w-12 items-center justify-center rounded-xl bg-slate-800 text-lg font-black text-slate-400">
-                            {entry.rank}位
-                          </span>
-                          <span className="font-display text-lg font-black tracking-widest text-slate-500">
-                            {isDrumrollingTarget ? '🥁 DRUMROLL... !!' : '？？？'}
-                          </span>
-                        </div>
-                        <span className="font-mono-num text-sm font-bold text-slate-600">
-                          -- 問 / --.---秒
-                        </span>
+                        <div className={isChampion ? 'h-16' : 'h-10'} />
                       </div>
                     )
                   }

@@ -138,12 +138,28 @@ export function computeRankings(
     return a.nickname.localeCompare(b.nickname, 'ja')
   })
 
-  return rows.map((row, idx) => ({
-    rank: idx + 1,
-    participantId: row.participantId,
-    nickname: row.nickname,
-    correctCount: row.correctCount,
-    totalTimeMs: row.totalTimeMs,
-    answeredCount: row.answeredCount,
-  }))
+  let currentRank = 1
+  return rows.map((row, idx) => {
+    if (idx > 0) {
+      const prev = rows[idx - 1]
+      const isTied =
+        row.correctCount === prev.correctCount &&
+        (row.correctCount > 0
+          ? row.totalTimeMs === prev.totalTimeMs
+          : row.answeredCount === prev.answeredCount &&
+            row.totalAnsweredTimeMs === prev.totalAnsweredTimeMs)
+      if (!isTied) {
+        currentRank = idx + 1
+      }
+    }
+
+    return {
+      rank: currentRank,
+      participantId: row.participantId,
+      nickname: row.nickname,
+      correctCount: row.correctCount,
+      totalTimeMs: row.totalTimeMs,
+      answeredCount: row.answeredCount,
+    }
+  })
 }

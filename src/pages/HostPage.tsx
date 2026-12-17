@@ -34,7 +34,6 @@ export function HostPage() {
   const [showQrOnWaiting, setShowQrOnWaiting] = useState(true)
   const [muted, setMuted] = useState(false)
   const [autoCloseOnZero, setAutoCloseOnZero] = useState(true)
-  const [drumrollingRank, setDrumrollingRank] = useState<number | null>(null)
 
   const handleToggleMuted = () => {
     const next = !muted
@@ -82,7 +81,6 @@ export function HostPage() {
           participants={participants}
           answers={answers}
           showQrOnWaiting={showQrOnWaiting}
-          drumrollingRank={drumrollingRank}
           autoCloseOnZero={autoCloseOnZero}
           onAutoCloseThinking={handleAutoCloseThinking}
           onSelectCorrectChoice={handleSelectCorrectOnStage}
@@ -144,7 +142,6 @@ export function HostPage() {
             onToggleQrOnWaiting={() => setShowQrOnWaiting((v) => !v)}
             muted={muted}
             onToggleMuted={handleToggleMuted}
-            onDrumrollingRankChange={setDrumrollingRank}
             onLocalVideoControl={handleVideoAction}
             onQuestionsChanged={() => void reload()}
             onResetCompleted={() => void reload()}

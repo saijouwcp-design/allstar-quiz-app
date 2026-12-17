@@ -34,7 +34,7 @@ import {
   startVideoIntroPhase,
   updateEventSettings,
 } from '../lib/quizService'
-import { CHOICE_META, CHOICES, computeChoiceStats, computeRankings } from '../lib/ranking'
+import { CHOICE_META, CHOICES, computeChoiceStats } from '../lib/ranking'
 import { soundEngine } from '../lib/soundEngine'
 import {
   clearRuntimeSupabaseConfig,
@@ -56,7 +56,6 @@ interface HostControlPanelProps {
   onToggleQrOnWaiting: () => void
   muted: boolean
   onToggleMuted: () => void
-  onDrumrollingRankChange?: (rank: number | null) => void
   onLocalVideoControl?: (action: VideoAction) => void
   onQuestionsChanged?: () => void
   onResetCompleted?: () => void
@@ -74,7 +73,6 @@ export function HostControlPanel({
   onToggleQrOnWaiting,
   muted,
   onToggleMuted,
-  onDrumrollingRankChange,
   onLocalVideoControl,
   onQuestionsChanged,
   onResetCompleted,
@@ -89,7 +87,6 @@ export function HostControlPanel({
   const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false)
   const [eventTitleInput, setEventTitleInput] = useState(gameState.event_title)
   const [busy, setBusy] = useState(false)
-  const [drumrolling, setDrumrolling] = useState(false)
   const [confirmResetStep, setConfirmResetStep] = useState<'none' | 'answers' | 'all'>('none')
   const [statusError, setStatusError] = useState<string | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
@@ -153,16 +150,6 @@ export function HostControlPanel({
     () => computeChoiceStats(currentQuestionAnswers),
     [currentQuestionAnswers],
   )
-
-  const activeRankingCount = useMemo(() => {
-    if (gameState.status === 'overall_ranking') {
-      return Math.min(10, computeRankings(participants, answers).length)
-    }
-    return Math.min(
-      10,
-      computeRankings(participants, answers, gameState.current_period).length,
-    )
-  }, [answers, gameState.current_period, gameState.status, participants])
 
   const runAction = async (fn: () => Promise<unknown>) => {
     if (busy) return
@@ -345,31 +332,6 @@ export function HostControlPanel({
     }
     onLocalVideoControl?.(action)
     void sendVideoControl(action)
-  }
-
-  const handleDrumrollRevealNext = async () => {
-    if (busy || drumrolling || activeRankingCount === 0) return
-    soundEngine.unlock()
-
-    const startRank = Math.min(10, activeRankingCount)
-    const nextRank =
-      gameState.revealed_rank > startRank ? startRank : gameState.revealed_rank - 1
-    if (nextRank < 1) return
-
-    setDrumrolling(true)
-    onDrumrollingRankChange?.(nextRank)
-    if (!muted) {
-      soundEngine.playDrumroll(0.85)
-    }
-
-    window.setTimeout(async () => {
-      try {
-        await setRevealedRank(nextRank)
-      } finally {
-        onDrumrollingRankChange?.(null)
-        setDrumrolling(false)
-      }
-    }, 850)
   }
 
   const handleConnectSupabase = async (e: React.FormEvent) => {
@@ -907,14 +869,14 @@ export function HostControlPanel({
         {/* 4 & 5. ランキング発表 */}
         <div className="rounded-2xl border border-amber-400/40 bg-slate-900/90 p-3.5">
           <p className="mb-2 text-[11px] font-black tracking-wider text-amber-300">
-            4 & 5. ランキング発表（ドラムロール対応）
+            4 & 5. ランキング発表（上位4名自動表示）
           </p>
 
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={busy}
-              onClick={() => void runAction(() => setRankingStatus('period_ranking', 11))}
+              onClick={() => void runAction(() => setRankingStatus('period_ranking', 1))}
               className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-black transition ${
                 gameState.status === 'period_ranking'
                   ? 'border-amber-400 bg-amber-500/25 text-amber-200'
@@ -922,13 +884,13 @@ export function HostControlPanel({
               }`}
             >
               <Trophy className="h-4 w-4 text-amber-300" />
-              ピリオドTOP10
+              ピリオドTOP4
             </button>
 
             <button
               type="button"
               disabled={busy}
-              onClick={() => void runAction(() => setRankingStatus('overall_ranking', 11))}
+              onClick={() => void runAction(() => setRankingStatus('overall_ranking', 1))}
               className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-black transition ${
                 gameState.status === 'overall_ranking'
                   ? 'border-cyan-400 bg-cyan-500/25 text-cyan-200'
@@ -936,48 +898,26 @@ export function HostControlPanel({
               }`}
             >
               <Award className="h-4 w-4 text-cyan-300" />
-              総合TOP10
+              総合TOP4
             </button>
           </div>
 
           {(gameState.status === 'period_ranking' || gameState.status === 'overall_ranking') && (
             <div className="mt-3 space-y-2 rounded-xl border border-slate-700/80 bg-slate-950/70 p-2.5">
+              <p className="text-[11px] font-bold text-slate-300">
+                上位4位までが順番に自動表示されます（追加操作は不要です）。
+              </p>
               <button
                 type="button"
-                disabled={busy || drumrolling || gameState.revealed_rank <= 1 || activeRankingCount === 0}
-                onClick={() => void handleDrumrollRevealNext()}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.45)] transition disabled:cursor-not-allowed disabled:opacity-45"
+                disabled={busy}
+                onClick={() =>
+                  void runAction(() => setRevealedRank(gameState.revealed_rank === 1 ? 2 : 1))
+                }
+                className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-slate-800 py-1.5 text-[11px] font-bold text-amber-200 transition hover:border-amber-300 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Sparkles className="h-4 w-4" />
-                {drumrolling
-                  ? '🥁 ドラムロール中...'
-                  : gameState.revealed_rank <= 1
-                    ? '1位まで発表完了！'
-                    : `🥁 次の順位を発表（現在 ${
-                        gameState.revealed_rank > Math.min(10, activeRankingCount)
-                          ? '未発表'
-                          : `${gameState.revealed_rank}位まで公開中`
-                      }）`}
+                <RotateCcw className="h-3.5 w-3.5" />
+                最初から順番表示をリプレイ
               </button>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={busy || drumrolling}
-                  onClick={() => void runAction(() => setRevealedRank(1))}
-                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 py-1.5 text-[11px] font-bold text-slate-200 hover:border-amber-400/50"
-                >
-                  全順位一括表示
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || drumrolling}
-                  onClick={() => void runAction(() => setRevealedRank(11))}
-                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 py-1.5 text-[11px] font-bold text-slate-400 hover:border-slate-500"
-                >
-                  すべて隠す
-                </button>
-              </div>
             </div>
           )}
         </div>
