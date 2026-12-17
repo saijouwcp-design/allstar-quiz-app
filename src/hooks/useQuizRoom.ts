@@ -63,6 +63,7 @@ export function useQuizRoom(options: UseQuizRoomOptions = {}) {
       next.updated_at,
       next.status,
       next.is_practice ? '1' : '0',
+      next.question_type ?? 'normal',
       next.question_id,
       next.thinking_started_at ?? '',
       next.thinking_duration_sec,

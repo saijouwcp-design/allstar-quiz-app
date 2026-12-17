@@ -7,6 +7,7 @@ import type {
   MediaType,
   Participant,
   Question,
+  QuestionType,
   RealtimeSignal,
   VideoAction,
 } from '../types/quiz'
@@ -31,6 +32,7 @@ function createInitialGameState(): GameState {
     current_period: 1,
     current_question_number: 1,
     is_practice: false,
+    question_type: 'normal',
     question_id: crypto.randomUUID(),
     question_title: '',
     choice_a: '',
@@ -293,10 +295,15 @@ export async function fetchQuestions(): Promise<Question[]> {
     return ((data ?? []) as Question[]).map((q) => ({
       ...q,
       is_practice: Boolean(q.is_practice),
+      question_type: q.question_type === 'video' ? 'video' : 'normal',
     }))
   }
   return [...readDemoStore().questions]
-    .map((q) => ({ ...q, is_practice: Boolean(q.is_practice) }))
+    .map((q) => ({
+      ...q,
+      is_practice: Boolean(q.is_practice),
+      question_type: (q.question_type === 'video' ? 'video' : 'normal') as QuestionType,
+    }))
     .sort(
       (a, b) =>
         a.period - b.period ||
@@ -326,7 +333,14 @@ export async function fetchQuestionByPeriodAndNumber(
       .eq('question_number', safeNumber)
       .maybeSingle()
     if (error) throw error
-    return data ? { ...(data as Question), is_practice: Boolean((data as Question).is_practice) } : null
+    return data
+      ? {
+          ...(data as Question),
+          is_practice: Boolean((data as Question).is_practice),
+          question_type:
+            (data as Question).question_type === 'video' ? 'video' : 'normal',
+        }
+      : null
   }
   const store = readDemoStore()
   return (
@@ -344,6 +358,7 @@ export async function upsertQuestion(input: {
   period: number
   question_number: number
   is_practice: boolean
+  question_type: QuestionType
   title: string
   choice_a: string
   choice_b: string
@@ -355,10 +370,13 @@ export async function upsertQuestion(input: {
   reveal_media_url: string | null
   reveal_media_type: MediaType
 }): Promise<Question> {
+  const safeQuestionType: QuestionType =
+    input.question_type === 'video' ? 'video' : 'normal'
   const payload = {
     period: Math.max(1, Math.round(input.period)),
     question_number: Math.max(1, Math.round(input.question_number)),
     is_practice: Boolean(input.is_practice),
+    question_type: safeQuestionType,
     title: input.title.trim(),
     choice_a: input.choice_a.trim(),
     choice_b: input.choice_b.trim(),
@@ -366,7 +384,11 @@ export async function upsertQuestion(input: {
     choice_d: input.choice_d.trim(),
     correct_answer: input.correct_answer,
     media_url: input.media_url?.trim() || null,
-    media_type: input.media_url?.trim() ? input.media_type : 'none',
+    media_type: input.media_url?.trim()
+      ? safeQuestionType === 'video'
+        ? ('video' as const)
+        : input.media_type
+      : ('none' as const),
     reveal_media_url: input.reveal_media_url?.trim() || null,
     reveal_media_type: input.reveal_media_url?.trim() ? input.reveal_media_type : 'none',
   }
@@ -763,6 +785,7 @@ export async function setWaitingState(options?: {
         correct_choice: null,
         thinking_started_at: null,
         is_practice: false,
+        question_type: 'normal',
         question_title: '',
         choice_a: '',
         choice_b: '',
@@ -801,6 +824,7 @@ async function resolveQuestionStagePatch(params: {
     | 'current_period'
     | 'current_question_number'
     | 'is_practice'
+    | 'question_type'
     | 'question_id'
     | 'question_title'
     | 'choice_a'
@@ -863,6 +887,7 @@ async function resolveQuestionStagePatch(params: {
         current_period: safePeriod,
         current_question_number: safeNum,
         is_practice: safePractice,
+        question_type: preset.question_type === 'video' ? ('video' as const) : ('normal' as const),
         question_id: crypto.randomUUID(),
         question_title: manualTitle || preset.title || '',
         choice_a: preset.choice_a ?? '',
@@ -879,6 +904,7 @@ async function resolveQuestionStagePatch(params: {
         current_period: safePeriod,
         current_question_number: safeNum,
         is_practice: safePractice,
+        question_type: numberChanged ? ('normal' as const) : current.question_type,
         question_id: crypto.randomUUID(),
         question_title: manualTitle || (numberChanged ? '' : current.question_title),
         choice_a: numberChanged ? '' : current.choice_a,
@@ -893,6 +919,33 @@ async function resolveQuestionStagePatch(params: {
       }
 
   return { patch, loadedQuestion: preset, lookupFailed }
+}
+
+/** 映像問題用：出題用映像のみを再生する導入フェーズ（問題文・選択肢は非表示）へ移行 */
+export async function startVideoIntroPhase(params: {
+  period: number
+  questionNumber: number
+  isPractice?: boolean
+  fallbackPreset?: Question | null
+}): Promise<{ gameState: GameState; loadedQuestion: Question | null }> {
+  const { patch, loadedQuestion } = await resolveQuestionStagePatch({
+    period: params.period,
+    questionNumber: params.questionNumber,
+    isPractice: params.isPractice,
+    fallbackPreset: params.fallbackPreset,
+  })
+
+  const nextState = await patchGameState(
+    {
+      ...patch,
+      status: 'video_intro',
+      thinking_started_at: null,
+      correct_choice: null,
+      revealed_rank: 11,
+    },
+    'state_update',
+  )
+  return { gameState: nextState, loadedQuestion }
 }
 
 /** 指定ピリオド・問題番号の登録済み問題を game_state に読み込んで待機状態にする */
@@ -1137,6 +1190,7 @@ export async function resetQuizAll(clearParticipants: boolean): Promise<GameStat
           current_period: 1,
           current_question_number: 1,
           is_practice: false,
+          question_type: 'normal',
           question_id: crypto.randomUUID(),
           question_title: '',
           choice_a: '',

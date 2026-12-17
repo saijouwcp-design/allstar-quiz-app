@@ -2,10 +2,13 @@ export type Choice = 'A' | 'B' | 'C' | 'D'
 
 export type MediaType = 'none' | 'image' | 'video'
 
+export type QuestionType = 'normal' | 'video'
+
 export type VideoAction = 'play' | 'pause' | 'restart'
 
 export type GameStatus =
   | 'waiting'
+  | 'video_intro'
   | 'thinking'
   | 'closed'
   | 'answercheck'
@@ -19,6 +22,7 @@ export interface Question {
   period: number
   question_number: number
   is_practice: boolean
+  question_type: QuestionType
   title: string
   choice_a: string
   choice_b: string
@@ -39,6 +43,7 @@ export interface GameState {
   current_period: number
   current_question_number: number
   is_practice: boolean
+  question_type: QuestionType
   question_id: string
   question_title: string
   choice_a: string

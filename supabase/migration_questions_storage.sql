@@ -13,6 +13,7 @@ alter table public.game_state
   add column if not exists media_url text,
   add column if not exists media_type text not null default 'none' check (media_type in ('none', 'image', 'video')),
   add column if not exists is_practice boolean not null default false,
+  add column if not exists question_type text not null default 'normal' check (question_type in ('normal', 'video')),
   add column if not exists reveal_media_url text,
   add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
 
@@ -21,7 +22,7 @@ alter table public.game_state
 
 alter table public.game_state
   add constraint game_state_status_check
-  check (status in ('waiting', 'thinking', 'closed', 'answercheck', 'answer_check', 'reveal', 'period_ranking', 'overall_ranking'));
+  check (status in ('waiting', 'thinking', 'video_intro', 'closed', 'answercheck', 'answer_check', 'reveal', 'period_ranking', 'overall_ranking'));
 
 alter table public.answers
   add column if not exists is_practice boolean not null default false;
@@ -50,6 +51,7 @@ create table if not exists public.questions (
 
 alter table public.questions
   add column if not exists is_practice boolean not null default false,
+  add column if not exists question_type text not null default 'normal' check (question_type in ('normal', 'video')),
   add column if not exists reveal_media_url text,
   add column if not exists reveal_media_type text not null default 'none' check (reveal_media_type in ('none', 'image', 'video'));
 
@@ -86,6 +88,7 @@ begin
     current_period = 1,
     current_question_number = 1,
     is_practice = false,
+    question_type = 'normal',
     question_id = gen_random_uuid(),
     question_title = '',
     choice_a = '',

@@ -70,8 +70,10 @@ export function ProjectionStage({
     gameState.thinking_duration_sec * 1000,
   )
   const [videoNeedsUserGesture, setVideoNeedsUserGesture] = useState(false)
+  const [introVideoMuted, setIntroVideoMuted] = useState(!enableAudio)
   const [revealVideoMuted, setRevealVideoMuted] = useState(!enableAudio)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const introVideoRef = useRef<HTMLVideoElement | null>(null)
   const revealVideoRef = useRef<HTMLVideoElement | null>(null)
   const lastSecondRef = useRef<number | null>(null)
   const autoClosedQuestionRef = useRef<string | null>(null)
@@ -113,27 +115,76 @@ export function ProjectionStage({
 
   // リモート動画再生コントロール
   useEffect(() => {
-    if (!videoSignal || !videoRef.current) return
-    const video = videoRef.current
-    const playUnmuted = async () => {
-      video.muted = !enableAudio
+    const targetVideo =
+      gameState.status === 'video_intro' ? introVideoRef.current : videoRef.current
+    if (!videoSignal || !targetVideo) return
+
+    const playWithFallback = async () => {
+      targetVideo.muted = !enableAudio
       try {
-        await video.play()
-        setVideoNeedsUserGesture(false)
+        await targetVideo.play()
+        if (gameState.status === 'video_intro') {
+          setIntroVideoMuted(!enableAudio)
+        } else {
+          setVideoNeedsUserGesture(false)
+        }
       } catch {
-        setVideoNeedsUserGesture(true)
+        if (gameState.status === 'video_intro') {
+          targetVideo.muted = true
+          setIntroVideoMuted(true)
+          try {
+            await targetVideo.play()
+          } catch {
+            // ignore
+          }
+        } else {
+          setVideoNeedsUserGesture(true)
+        }
       }
     }
 
     if (videoSignal.action === 'play') {
-      void playUnmuted()
+      void playWithFallback()
     } else if (videoSignal.action === 'pause') {
-      video.pause()
+      targetVideo.pause()
     } else if (videoSignal.action === 'restart') {
-      video.currentTime = 0
-      void playUnmuted()
+      targetVideo.currentTime = 0
+      void playWithFallback()
     }
-  }, [videoSignal, enableAudio])
+  }, [videoSignal, enableAudio, gameState.status])
+
+  // 映像導入フェーズ（video_intro）の自動再生・リセット制御
+  useEffect(() => {
+    const introVideo = introVideoRef.current
+    if (gameState.status !== 'video_intro' || !gameState.media_url) {
+      if (introVideo) {
+        introVideo.pause()
+        introVideo.currentTime = 0
+      }
+      return
+    }
+    if (!introVideo) return
+    introVideo.currentTime = 0
+
+    const startIntroPlayback = async () => {
+      const wantUnmuted = enableAudioRef.current
+      introVideo.muted = !wantUnmuted
+      try {
+        await introVideo.play()
+        setIntroVideoMuted(!wantUnmuted)
+      } catch {
+        introVideo.muted = true
+        setIntroVideoMuted(true)
+        try {
+          await introVideo.play()
+        } catch {
+          // ignore if unmounted
+        }
+      }
+    }
+
+    void startIntroPlayback()
+  }, [gameState.media_url, gameState.question_id, gameState.status])
 
   // 問題切替時に動画エラー状態をリセット
   useEffect(() => {
@@ -357,14 +408,16 @@ export function ProjectionStage({
     gameState.status === 'overall_ranking' ? overallTop10 : periodTop10
   const isPeriodRanking = gameState.status === 'period_ranking'
 
-  const hasLoadedQuestionContent = Boolean(
-    gameState.question_title ||
-      gameState.choice_a ||
-      gameState.choice_b ||
-      gameState.choice_c ||
-      gameState.choice_d ||
-      (gameState.media_type !== 'none' && gameState.media_url),
-  )
+  const hasLoadedQuestionContent =
+    gameState.question_type !== 'video' &&
+    Boolean(
+      gameState.question_title ||
+        gameState.choice_a ||
+        gameState.choice_b ||
+        gameState.choice_c ||
+        gameState.choice_d ||
+        (gameState.media_type !== 'none' && gameState.media_url),
+    )
 
   const renderMediaBlock = (maxHeightClass = 'max-h-[40vh]') => {
     if (gameState.media_type === 'image' && gameState.media_url) {
@@ -611,6 +664,74 @@ export function ProjectionStage({
           </div>
         )}
 
+        {/* ================= 1.5 映像導入フェーズ（問題文・選択肢・映像問題ラベルなし） ================= */}
+        {gameState.status === 'video_intro' && (
+          <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-4">
+            <div className="flex w-full items-center justify-between gap-3">
+              {gameState.is_practice ? (
+                <span className="rounded-full border border-fuchsia-400/70 bg-fuchsia-600/30 px-4 py-1 text-xs font-black text-fuchsia-200">
+                  🧪 練習問題（スコア対象外）
+                </span>
+              ) : (
+                <span className="font-display text-xs font-bold tracking-[0.22em] text-cyan-300/80">
+                  SCREEN PLAYBACK
+                </span>
+              )}
+
+              {gameState.media_url && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextMuted = !introVideoMuted
+                    setIntroVideoMuted(nextMuted)
+                    if (introVideoRef.current) {
+                      introVideoRef.current.muted = nextMuted
+                      if (introVideoRef.current.paused) {
+                        void introVideoRef.current.play().catch(() => {})
+                      }
+                    }
+                  }}
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-black transition ${
+                    introVideoMuted
+                      ? 'animate-pulse border-amber-300 bg-amber-400 text-slate-950'
+                      : 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                  }`}
+                >
+                  {introVideoMuted ? (
+                    <>
+                      <VolumeX className="h-4 w-4" />
+                      ミュート中（クリックで音声ON）
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-4 w-4" />
+                      音声ON
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {gameState.media_url ? (
+              <div className="w-full overflow-hidden rounded-3xl border-2 border-cyan-400/50 bg-black p-2 shadow-[0_0_60px_rgba(0,229,255,0.22)]">
+                <video
+                  ref={introVideoRef}
+                  src={gameState.media_url}
+                  autoPlay
+                  controls
+                  playsInline
+                  muted={introVideoMuted}
+                  className="mx-auto max-h-[72vh] w-full rounded-2xl bg-black object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-full rounded-3xl border border-slate-700 bg-slate-950/85 p-12 text-center text-sm font-bold text-slate-400">
+                再生する動画URLが設定されていません
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ================= 2. シンキングタイム ================= */}
         {gameState.status === 'thinking' && (
           <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-5">
@@ -636,9 +757,11 @@ export function ProjectionStage({
               </div>
             )}
 
-            {gameState.media_type !== 'none' && gameState.media_url && (
-              <div className="w-full">{renderMediaBlock('max-h-[34vh]')}</div>
-            )}
+            {gameState.question_type !== 'video' &&
+              gameState.media_type !== 'none' &&
+              gameState.media_url && (
+                <div className="w-full">{renderMediaBlock('max-h-[34vh]')}</div>
+              )}
 
             <div className="grid w-full items-center gap-6 md:grid-cols-2">
               {/* カウントダウンタイマー */}
@@ -735,9 +858,9 @@ export function ProjectionStage({
               </div>
             )}
 
-            {gameState.media_type !== 'none' && gameState.media_url && (
-              <div>{renderMediaBlock('max-h-[30vh]')}</div>
-            )}
+            {gameState.question_type !== 'video' &&
+              gameState.media_type !== 'none' &&
+              gameState.media_url && <div>{renderMediaBlock('max-h-[30vh]')}</div>}
 
             <div className="grid gap-4 md:grid-cols-2">
               {CHOICES.map((c) => {
@@ -878,6 +1001,7 @@ export function ProjectionStage({
                 )}
               </div>
             ) : (
+              gameState.question_type !== 'video' &&
               gameState.media_type !== 'none' &&
               gameState.media_url && <div>{renderMediaBlock('max-h-[28vh]')}</div>
             )}

@@ -31,6 +31,7 @@ import {
   setRevealedRank,
   setWaitingState,
   startThinkingTime,
+  startVideoIntroPhase,
   updateEventSettings,
 } from '../lib/quizService'
 import { CHOICE_META, CHOICES, computeChoiceStats, computeRankings } from '../lib/ranking'
@@ -308,8 +309,40 @@ export function HostControlPanel({
     })
   }
 
+  const handleStartVideoIntro = () => {
+    void runAction(async () => {
+      const { gameState: next, loadedQuestion } = await startVideoIntroPhase({
+        period: Number(gameState.current_period),
+        questionNumber: parsedQuestionNumber,
+        isPractice: isPracticeMode,
+        fallbackPreset: matchedPresetQuestion,
+      })
+      setIsTitleManuallyEdited(false)
+      const label = next.is_practice
+        ? `練習${next.current_question_number}`
+        : `Q${next.current_question_number}`
+      if (loadedQuestion?.media_url) {
+        setInfoMessage(
+          `P${next.current_period}-${label} の出題映像を /screen で再生開始しました（問題文・選択肢は非表示）`,
+        )
+      } else {
+        setInfoMessage(
+          `P${next.current_period}-${label} の映像導入フェーズに切り替えました`,
+        )
+      }
+    })
+  }
+
   const handleVideoRemote = (action: VideoAction) => {
     soundEngine.unlock()
+    if (
+      action === 'play' &&
+      gameState.status === 'waiting' &&
+      gameState.question_type === 'video'
+    ) {
+      handleStartVideoIntro()
+      return
+    }
     onLocalVideoControl?.(action)
     void sendVideoControl(action)
   }
@@ -717,11 +750,30 @@ export function HostControlPanel({
             {matchedPresetQuestion
               ? `📋 P${gameState.current_period}-${
                   isPracticeMode ? `練習${parsedQuestionNumber}` : `Q${parsedQuestionNumber}`
-                } 登録済み問題を使用：「${matchedPresetQuestion.title}」`
+                }${matchedPresetQuestion.question_type === 'video' ? ' [🎬映像問題]' : ''} 登録済み問題を使用：「${matchedPresetQuestion.title}」`
               : `P${gameState.current_period}-${
                   isPracticeMode ? `練習${parsedQuestionNumber}` : `Q${parsedQuestionNumber}`
                 } は問題リスト未登録（${isPracticeMode ? '自由練習出題' : '自由出題'}）`}
           </div>
+
+          {(matchedPresetQuestion?.question_type === 'video' ||
+            gameState.question_type === 'video') && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleStartVideoIntro}
+              className={`mb-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-black transition ${
+                gameState.status === 'video_intro'
+                  ? 'border-indigo-300 bg-indigo-500/35 text-indigo-100 shadow-[0_0_20px_rgba(99,102,241,0.45)]'
+                  : 'border-indigo-400/70 bg-indigo-600/80 text-white hover:bg-indigo-500'
+              }`}
+            >
+              <Film className="h-4 w-4" />
+              {gameState.status === 'video_intro'
+                ? '🎬 /screen で映像再生中（問題文・選択肢は非表示）'
+                : '🎬 先に映像だけを /screen で再生する'}
+            </button>
+          )}
 
           <button
             type="button"

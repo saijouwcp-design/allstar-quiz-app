@@ -20,7 +20,7 @@ import {
 } from '../lib/quizService'
 import { CHOICES } from '../lib/ranking'
 import { isSupabaseConfigured } from '../lib/supabase'
-import type { Choice, MediaType, Question } from '../types/quiz'
+import type { Choice, MediaType, Question, QuestionType } from '../types/quiz'
 
 interface QuestionManagerModalProps {
   open: boolean
@@ -36,6 +36,7 @@ interface FormState {
   period: number
   question_number: number
   is_practice: boolean
+  question_type: QuestionType
   title: string
   choice_a: string
   choice_b: string
@@ -57,6 +58,7 @@ function createEmptyForm(
     period,
     question_number: nextNumber,
     is_practice: isPractice,
+    question_type: 'normal',
     title: '',
     choice_a: '',
     choice_b: '',
@@ -256,6 +258,7 @@ export function QuestionManagerModal({
       period: q.period,
       question_number: q.question_number,
       is_practice: Boolean(q.is_practice),
+      question_type: q.question_type === 'video' ? 'video' : 'normal',
       title: q.title,
       choice_a: q.choice_a,
       choice_b: q.choice_b,
@@ -279,7 +282,7 @@ export function QuestionManagerModal({
         setForm((prev) => ({
           ...prev,
           media_url: result.url,
-          media_type: result.mediaType,
+          media_type: prev.question_type === 'video' ? 'video' : result.mediaType,
         }))
       } else {
         setForm((prev) => ({
@@ -319,6 +322,7 @@ export function QuestionManagerModal({
         period: form.period,
         question_number: form.question_number,
         is_practice: form.is_practice,
+        question_type: form.question_type,
         title: form.title,
         choice_a: form.choice_a,
         choice_b: form.choice_b,
@@ -326,7 +330,11 @@ export function QuestionManagerModal({
         choice_d: form.choice_d,
         correct_answer: form.correct_answer,
         media_url: form.media_url.trim() || null,
-        media_type: form.media_url.trim() ? form.media_type : 'none',
+        media_type: form.media_url.trim()
+          ? form.question_type === 'video'
+            ? 'video'
+            : form.media_type
+          : 'none',
         reveal_media_url: form.reveal_media_url.trim() || null,
         reveal_media_type: form.reveal_media_url.trim() ? form.reveal_media_type : 'none',
       })
@@ -495,6 +503,12 @@ export function QuestionManagerModal({
                                 ? `正解: ${q.correct_answer}`
                                 : '未設定（当日決定）'}
                             </span>
+                            {q.question_type === 'video' && (
+                              <span className="inline-flex items-center gap-1 rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                                <Film className="h-3 w-3" />
+                                映像問題
+                              </span>
+                            )}
                             {q.media_type === 'image' && q.media_url && (
                               <span className="inline-flex items-center gap-1 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">
                                 <ImageIcon className="h-3 w-3" />
@@ -664,6 +678,48 @@ export function QuestionManagerModal({
               </div>
             </div>
 
+            {/* 出題形式（通常問題 / 映像問題） */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-3">
+              <label className="mb-1.5 block text-xs font-bold text-slate-300">
+                出題形式
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, question_type: 'normal' }))}
+                  className={`cursor-pointer rounded-xl border py-2 text-xs font-black transition ${
+                    form.question_type === 'normal'
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  通常問題（即シンキングタイム可）
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      question_type: 'video',
+                      media_type: prev.media_url.trim() ? 'video' : prev.media_type,
+                    }))
+                  }
+                  className={`cursor-pointer rounded-xl border py-2 text-xs font-black transition ${
+                    form.question_type === 'video'
+                      ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100 shadow-[0_0_20px_rgba(99,102,241,0.3)]'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  🎬 映像問題（先に映像のみ再生）
+                </button>
+              </div>
+              {form.question_type === 'video' && (
+                <p className="mt-2 text-[11px] leading-relaxed text-indigo-200/90">
+                  ※ シンキングタイム開始前に「出題用映像」だけを /screen で再生します（問題文・選択肢はシンキングタイム開始まで非表示）。
+                </p>
+              )}
+            </div>
+
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-300">
                 問題文
@@ -740,24 +796,34 @@ export function QuestionManagerModal({
 
             {/* 出題用メディア */}
             <MediaFieldSection
-              title="出題用メディア添付（待機・シンキングタイム中に投影）"
-              accentClass="text-cyan-300"
-              borderClass="border-slate-800"
+              title={
+                form.question_type === 'video'
+                  ? '出題用映像（シンキングタイム前に /screen で流す動画・必須推奨）'
+                  : '出題用メディア添付（待機・シンキングタイム中に投影）'
+              }
+              accentClass={form.question_type === 'video' ? 'text-indigo-300' : 'text-cyan-300'}
+              borderClass={form.question_type === 'video' ? 'border-indigo-400/40' : 'border-slate-800'}
               mediaUrl={form.media_url}
               mediaType={form.media_type}
               uploading={uploadingTarget === 'question'}
               onUploadFile={(file) => handleUploadMedia('question', file)}
               onChangeMediaType={(type) =>
-                setForm((prev) => ({ ...prev, media_type: type }))
+                setForm((prev) => ({
+                  ...prev,
+                  media_type: prev.question_type === 'video' && type !== 'none' ? 'video' : type,
+                }))
               }
               onChangeMediaUrl={(url) =>
                 setForm((prev) => ({
                   ...prev,
                   media_url: url,
-                  media_type:
-                    url.trim() && prev.media_type === 'none'
-                      ? 'image'
-                      : prev.media_type,
+                  media_type: url.trim()
+                    ? prev.question_type === 'video'
+                      ? 'video'
+                      : prev.media_type === 'none'
+                        ? 'image'
+                        : prev.media_type
+                    : 'none',
                 }))
               }
               onClear={() =>
