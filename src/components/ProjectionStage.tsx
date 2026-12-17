@@ -76,6 +76,7 @@ export function ProjectionStage({
   const [introVideoMuted, setIntroVideoMuted] = useState(!enableAudio)
   const [revealVideoMuted, setRevealVideoMuted] = useState(!enableAudio)
   const [revealedRankCount, setRevealedRankCount] = useState(0)
+  const [rankingReplayNonce, setRankingReplayNonce] = useState(0)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const introVideoRef = useRef<HTMLVideoElement | null>(null)
   const revealVideoRef = useRef<HTMLVideoElement | null>(null)
@@ -83,6 +84,8 @@ export function ProjectionStage({
   const autoClosedQuestionRef = useRef<string | null>(null)
   const prevStatusRef = useRef<string>(gameState.status)
   const prevCorrectRef = useRef<Choice | null>(gameState.correct_choice)
+  const prevRevealedRankForResetRef = useRef<number>(gameState.revealed_rank)
+  const prevTopRevealSoundRef = useRef<number>(gameState.revealed_rank)
 
   const enableAudioRef = useRef(enableAudio)
   enableAudioRef.current = enableAudio
@@ -128,7 +131,29 @@ export function ProjectionStage({
   const isRankingPhase =
     gameState.status === 'period_ranking' || gameState.status === 'overall_ranking'
 
-  // ランキング発表フェーズ突入時に最下位→4位へ一定間隔で自動順次表示（1〜3位は非表示）
+  const revealedTopRank = gameState.revealed_rank
+  const revealedTopEntries = useMemo(
+    () =>
+      activeAllRankings.filter(
+        (entry) => entry.rank <= TOP_HIDDEN_RANK_LIMIT && entry.rank >= revealedTopRank,
+      ),
+    [activeAllRankings, revealedTopRank],
+  )
+
+  // TOP3開示状態が「未開示(>3)」へリセットされた場合のみ4位以下の順次表示をやり直す
+  useEffect(() => {
+    const prev = prevRevealedRankForResetRef.current
+    prevRevealedRankForResetRef.current = gameState.revealed_rank
+    if (
+      isRankingPhase &&
+      prev !== gameState.revealed_rank &&
+      gameState.revealed_rank > TOP_HIDDEN_RANK_LIMIT
+    ) {
+      setRankingReplayNonce((n) => n + 1)
+    }
+  }, [isRankingPhase, gameState.revealed_rank])
+
+  // ランキング発表フェーズ突入時に最下位→4位へ一定間隔で自動順次表示（3〜1位手動開示ではリセットしない）
   useEffect(() => {
     if (!isRankingPhase) {
       setRevealedRankCount(0)
@@ -158,7 +183,55 @@ export function ProjectionStage({
     return () => {
       timers.forEach((id) => window.clearTimeout(id))
     }
-  }, [gameState.status, gameState.current_period, gameState.revealed_rank, fourthAndBelowRankings.length])
+  }, [
+    isRankingPhase,
+    gameState.status,
+    gameState.current_period,
+    fourthAndBelowRankings.length,
+    rankingReplayNonce,
+  ])
+
+  // 3位・2位・1位が手動開示されたときの効果音＆チャンピオン紙吹雪演出
+  useEffect(() => {
+    const prev = prevTopRevealSoundRef.current
+    const curr = gameState.revealed_rank
+    prevTopRevealSoundRef.current = curr
+
+    if (!isRankingPhase || curr >= prev || curr > TOP_HIDDEN_RANK_LIMIT) {
+      return
+    }
+
+    const isChampionReveal = curr === 1
+    if (enableAudioRef.current) {
+      soundEngine.playRankReveal(isChampionReveal)
+    }
+
+    if (isChampionReveal && activeAllRankings.some((e) => e.rank === 1)) {
+      void confetti({
+        particleCount: 130,
+        spread: 110,
+        origin: { y: 0.55 },
+        colors: ['#ffd700', '#fbbf24', '#00e5ff', '#ffffff'],
+      })
+      const sideTimer = window.setTimeout(() => {
+        void confetti({
+          particleCount: 80,
+          angle: 60,
+          spread: 70,
+          origin: { x: 0.1, y: 0.7 },
+          colors: ['#ffd700', '#00e5ff', '#ffffff'],
+        })
+        void confetti({
+          particleCount: 80,
+          angle: 120,
+          spread: 70,
+          origin: { x: 0.9, y: 0.7 },
+          colors: ['#ffd700', '#00e5ff', '#ffffff'],
+        })
+      }, 260)
+      return () => window.clearTimeout(sideTimer)
+    }
+  }, [isRankingPhase, gameState.revealed_rank, activeAllRankings])
 
   // リモート動画再生コントロール
   useEffect(() => {
@@ -1096,7 +1169,13 @@ export function ProjectionStage({
                   : '🏆 総合ランキング発表！ 🏆'}
               </h2>
               <p className="mt-1 text-xs font-bold text-slate-300">
-                最下位から4位まで順番に発表！（1位〜3位はこのあと！）
+                {revealedTopRank <= 1
+                  ? '全順位発表完了！チャンピオンおめでとうございます！'
+                  : revealedTopRank === 2
+                    ? '3位・2位を発表！残るは第1位（チャンピオン）！'
+                    : revealedTopRank === 3
+                      ? '第3位を発表！続いて2位・1位を発表します！'
+                      : '最下位から4位まで順番に発表！（1位〜3位はこのあと！）'}
               </p>
               <p className="mt-0.5 text-[11px] font-bold text-slate-400">
                 順位ルール：正解数が多い順 ＞ 同じ正解数は合計回答タイムが早い順（ミリ秒）
@@ -1109,51 +1188,155 @@ export function ProjectionStage({
               </div>
             ) : (
               <div className="space-y-3">
-                {/* 1位〜3位（TOP3）シークレット枠 */}
-                <div className="relative overflow-hidden rounded-3xl border-2 border-amber-400/70 bg-gradient-to-r from-amber-500/20 via-slate-900/95 to-amber-500/20 px-6 py-4 shadow-[0_0_40px_rgba(251,191,36,0.28)]">
-                  <div className="animate-gold-sweep pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-amber-200/20 to-transparent" />
-                  <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950 shadow-lg">
-                        <Crown className="h-8 w-8" />
-                      </div>
-                      <div>
-                        <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-3 py-0.5 text-xs font-black text-slate-950">
-                          <Award className="h-3.5 w-3.5" />
-                          1位 〜 3位（TOP3）
+                {/* 未開示TOP3 シークレット枠（1位まで開いたら非表示） */}
+                {revealedTopRank > 1 && (
+                  <div className="relative overflow-hidden rounded-3xl border-2 border-amber-400/70 bg-gradient-to-r from-amber-500/20 via-slate-900/95 to-amber-500/20 px-6 py-4 shadow-[0_0_40px_rgba(251,191,36,0.28)]">
+                    <div className="animate-gold-sweep pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-amber-200/20 to-transparent" />
+                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950 shadow-lg">
+                          <Crown className="h-8 w-8" />
                         </div>
-                        <div className="text-gold-gradient mt-1 text-2xl font-black sm:text-3xl">
-                          1位〜3位はこのあと発表！
+                        <div>
+                          <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-3 py-0.5 text-xs font-black text-slate-950">
+                            <Award className="h-3.5 w-3.5" />
+                            {revealedTopRank === 2
+                              ? '第1位（CHAMPION）'
+                              : revealedTopRank === 3
+                                ? '1位 〜 2位（TOP2）'
+                                : '1位 〜 3位（TOP3）'}
+                          </div>
+                          <div className="text-gold-gradient mt-1 text-2xl font-black sm:text-3xl">
+                            {revealedTopRank === 2
+                              ? '第1位はこのあと発表！'
+                              : revealedTopRank === 3
+                                ? '2位・1位はこのあと発表！'
+                                : '1位〜3位はこのあと発表！'}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 rounded-2xl border border-amber-400/50 bg-slate-950/80 px-4 py-2 text-right">
-                      <span className="font-display text-lg font-black tracking-widest text-amber-300">
-                        {fourthAndBelowRankings.length > 0 &&
-                        revealedRankCount >= fourthAndBelowRankings.length
-                          ? '4位まで発表完了！'
-                          : 'TOP3 シークレット'}
-                      </span>
+                      <div className="flex items-center gap-2 rounded-2xl border border-amber-400/50 bg-slate-950/80 px-4 py-2 text-right">
+                        <span className="font-display text-lg font-black tracking-widest text-amber-300">
+                          {revealedTopRank === 2
+                            ? '3位・2位 発表済み'
+                            : revealedTopRank === 3
+                              ? '3位 発表済み'
+                              : fourthAndBelowRankings.length > 0 &&
+                                  revealedRankCount >= fourthAndBelowRankings.length
+                                ? '4位まで発表完了！'
+                                : 'TOP3 シークレット'}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
+
+                {/* 手動開示済みの TOP3（1位・2位・3位）カード */}
+                {revealedTopEntries.length > 0 && (
+                  <div className="space-y-2.5">
+                    {revealedTopEntries.map((entry) => {
+                      if (entry.rank === 1) {
+                        return (
+                          <div
+                            key={entry.participantId}
+                            className="animate-rank-pop relative overflow-hidden rounded-3xl border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-yellow-500/20 to-amber-500/35 px-6 py-5 shadow-[0_0_55px_rgba(251,191,36,0.6)]"
+                          >
+                            <div className="animate-gold-sweep pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+                            <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+                              <div className="flex items-center gap-4">
+                                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950 shadow-lg">
+                                  <Crown className="h-10 w-10" />
+                                </div>
+                                <div>
+                                  <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-300 px-3 py-0.5 text-xs font-black text-slate-950">
+                                    {isPeriodRanking
+                                      ? `第${gameState.current_period}ピリオドチャンピオン！`
+                                      : '総合グランドチャンピオン！'}
+                                  </div>
+                                  <div className="text-gold-gradient mt-1 text-3xl font-black sm:text-4xl">
+                                    {entry.nickname}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="text-right">
+                                <div className="font-mono-num text-3xl font-black text-amber-200">
+                                  {entry.correctCount} <span className="text-base">問正解</span>
+                                </div>
+                                <div className="font-mono-num text-base font-bold text-cyan-300">
+                                  合計タイム: {formatTimeMs(entry.totalTimeMs, 3)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      }
+
+                      const isSecond = entry.rank === 2
+                      return (
+                        <div
+                          key={entry.participantId}
+                          className={`animate-rank-pop flex items-center justify-between rounded-2xl border-2 px-5 py-3.5 ${
+                            isSecond
+                              ? 'border-slate-300/80 bg-gradient-to-r from-slate-700/50 to-slate-900/95 shadow-[0_0_30px_rgba(203,213,225,0.22)]'
+                              : 'border-amber-500/70 bg-gradient-to-r from-amber-900/45 to-slate-900/95 shadow-[0_0_26px_rgba(217,119,6,0.22)]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-4">
+                            <span
+                              className={`font-display flex h-11 min-w-14 shrink-0 items-center justify-center rounded-xl px-2.5 text-lg font-black ${
+                                isSecond
+                                  ? 'bg-slate-200 text-slate-950'
+                                  : 'bg-amber-600 text-white'
+                              }`}
+                            >
+                              {entry.rank}位
+                            </span>
+                            <div className="flex min-w-0 items-center gap-2">
+                              <Award
+                                className={`h-5 w-5 shrink-0 ${
+                                  isSecond ? 'text-slate-200' : 'text-amber-400'
+                                }`}
+                              />
+                              <span className="truncate text-2xl font-black text-white">
+                                {entry.nickname}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-baseline gap-4 text-right">
+                            <span className="font-mono-num text-2xl font-black text-amber-300">
+                              {entry.correctCount}
+                              <span className="ml-0.5 text-xs text-slate-300">問</span>
+                            </span>
+                            <span className="font-mono-num min-w-28 text-sm font-bold text-cyan-300">
+                              {formatTimeMs(entry.totalTimeMs, 3)}
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
 
                 {fourthAndBelowRankings.length === 0 ? (
-                  <div className="rounded-2xl border border-cyan-500/40 bg-slate-950/85 px-6 py-8 text-center">
-                    <p className="text-xl font-black text-cyan-200">
-                      {activeAllRankings.length <= TOP_HIDDEN_RANK_LIMIT
-                        ? '全員TOP3！'
-                        : '全員が同率3位以内です！'}
-                    </p>
-                    <p className="mt-1.5 text-xs font-bold text-slate-400">
-                      {activeAllRankings.length <= TOP_HIDDEN_RANK_LIMIT
-                        ? `現在の参加者は${activeAllRankings.length}名のため、4位以下の該当者はいません。`
-                        : '4位以下の該当者はいません。TOP3の発表をお待ちください！'}
-                    </p>
-                  </div>
+                  revealedTopRank > TOP_HIDDEN_RANK_LIMIT ? (
+                    <div className="rounded-2xl border border-cyan-500/40 bg-slate-950/85 px-6 py-8 text-center">
+                      <p className="text-xl font-black text-cyan-200">
+                        {activeAllRankings.length <= TOP_HIDDEN_RANK_LIMIT
+                          ? '全員TOP3！'
+                          : '全員が同率3位以内です！'}
+                      </p>
+                      <p className="mt-1.5 text-xs font-bold text-slate-400">
+                        {activeAllRankings.length <= TOP_HIDDEN_RANK_LIMIT
+                          ? `現在の参加者は${activeAllRankings.length}名のため、4位以下の該当者はいません。運営操作で3位から順に発表してください。`
+                          : '4位以下の該当者はいません。運営操作でTOP3を発表してください！'}
+                      </p>
+                    </div>
+                  ) : null
                 ) : (
-                  <div className="max-h-[54vh] space-y-2.5 overflow-y-auto pr-1">
+                  <div className="max-h-[42vh] space-y-2.5 overflow-y-auto pr-1">
                     {visibleFourthAndBelowRankings.map((entry) => {
                       const isFourth = entry.rank === 4
                       return (

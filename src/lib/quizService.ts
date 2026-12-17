@@ -796,6 +796,7 @@ export async function setWaitingState(options?: {
         media_type: 'none',
         reveal_media_url: null,
         reveal_media_type: 'none',
+        revealed_rank: 11,
       },
       'state_update',
     )
@@ -805,6 +806,7 @@ export async function setWaitingState(options?: {
       status: 'waiting',
       correct_choice: null,
       thinking_started_at: null,
+      revealed_rank: 11,
     },
     'state_update',
   )
